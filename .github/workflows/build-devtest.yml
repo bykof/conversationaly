@@ -92,9 +92,11 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pnpm-store-
 
-      - name: Install Rust stable
+      - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
+          # ort-sys rc.10 copies Windows DLLs using Cargo's pre-1.100 build layout.
+          toolchain: ${{ runner.os == 'Windows' && '1.97.1' || 'stable' }}
           targets: ${{ matrix.target }}
 
       - name: Rust cache
