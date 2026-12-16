@@ -18,7 +18,8 @@
 $ErrorActionPreference = 'Stop'
 
 $trees = @(Get-ChildItem -Directory -ErrorAction SilentlyContinue `
-    -Path "target/*/release/build/transcribe-cpp-sys-*/out", "target/release/build/transcribe-cpp-sys-*/out")
+    -Path "target/*/release/build/transcribe-cpp-sys-*/out", "target/release/build/transcribe-cpp-sys-*/out",
+          "target/*/release/build/transcribe-cpp-sys/*/out", "target/release/build/transcribe-cpp-sys/*/out")
 if (-not $trees) { throw "no transcribe-cpp-sys build tree found - the guard verified nothing" }
 
 # \\?\ + IgnoreInaccessible: the cmake tree nests far past MAX_PATH (the -sys

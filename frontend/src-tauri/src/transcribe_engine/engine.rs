@@ -224,9 +224,8 @@ impl TranscribeEngine {
             .map_err(|e| anyhow!("Failed to load model '{}': {}", model_name, e))?;
 
         // No streaming requirement here: most of the catalog is batch-only, and
-        // the live path decodes those with VAD + `Session::run()` per segment
-        // (see audio/transcription/stream_worker.rs).
-        let caps = model.capabilities();
+        // the live path decodes those with VAD + `Session::run()` per segment.
+        let caps = model.capabilities()?;
         info!(
             "Loaded {} in {:?} (backend {}, {} languages, streaming {})",
             model_name,
@@ -270,7 +269,7 @@ impl TranscribeEngine {
     /// callers should treat as "any language", not "no languages".
     pub async fn model_languages(&self) -> Option<Vec<String>> {
         let guard = self.model.read().await;
-        Some(guard.as_ref()?.capabilities().languages)
+        Some(guard.as_ref()?.capabilities().ok()?.languages)
     }
 
     /// Resolve a stored language preference against the loaded model.

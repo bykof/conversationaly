@@ -236,7 +236,8 @@ async fn measure(
         .open_session()
         .await
         .map_err(|e| format!("Failed to open transcription session: {e}"))?;
-    if !session.model().capabilities().supports_streaming {
+    let caps = session.model().capabilities().map_err(|e| e.to_string())?;
+    if !caps.supports_streaming {
         return Err("The loaded model does not stream. The probe times first *committed* text, \
                     and the VAD + batch path's latency floor is its 8s segment length, which \
                     would measure the segmenter rather than the capture path."

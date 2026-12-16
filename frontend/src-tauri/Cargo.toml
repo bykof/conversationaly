@@ -1,6 +1,6 @@
 [package]
 name = "conversationaly"
-version = "1.4.1"
+version = "1.4.2"
 description = "A Tauri App for meeting minutes"
 authors = ["Sujith S"]
 license = "MIT"
@@ -149,7 +149,7 @@ cidre = { git = "https://github.com/yury/cidre", rev = "a9587fa", features = ["a
 futures-channel = "0.3.31"
 
 # transcribe.cpp — replaces whisper-rs + ort. `metal` is its default feature.
-transcribe-cpp = { git = "https://github.com/handy-computer/transcribe.cpp", rev = "553f1099a2b3a5bc4421894be171f09960fc0f3a" }
+transcribe-cpp = { git = "https://github.com/handy-computer/transcribe.cpp", rev = "fcdf11ce393741db1bf7a84c9d3b6d74c6684866" }
 
 # Windows-specific dependencies
 # Default: CPU-only build (no BLAS)
@@ -163,7 +163,7 @@ futures-channel = "0.3.31"
 # default-features = false: transcribe-cpp defaults to `metal`, which is a
 # macOS-only no-op elsewhere but must not be the implied backend here.
 # GPU backends come from this crate's cuda/vulkan features (see [features]).
-transcribe-cpp = { git = "https://github.com/handy-computer/transcribe.cpp", rev = "553f1099a2b3a5bc4421894be171f09960fc0f3a", default-features = false }
+transcribe-cpp = { git = "https://github.com/handy-computer/transcribe.cpp", rev = "fcdf11ce393741db1bf7a84c9d3b6d74c6684866", default-features = false }
 
 # Linux-specific dependencies
 # Default: CPU-only build (no BLAS)
@@ -176,7 +176,7 @@ transcribe-cpp = { git = "https://github.com/handy-computer/transcribe.cpp", rev
 futures-channel = "0.3.31"
 
 # See the Windows block for why default-features is off.
-transcribe-cpp = { git = "https://github.com/handy-computer/transcribe.cpp", rev = "553f1099a2b3a5bc4421894be171f09960fc0f3a", default-features = false }
+transcribe-cpp = { git = "https://github.com/handy-computer/transcribe.cpp", rev = "fcdf11ce393741db1bf7a84c9d3b6d74c6684866", default-features = false }
 
 [dev-dependencies]
 tempfile = "3.3.0"

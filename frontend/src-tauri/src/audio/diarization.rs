@@ -33,7 +33,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use transcribe_cpp::{
-    Model, RunExtension, RunOptions, SortformerPreset, SortformerStreamOptions, SpeakerSegment,
+    DiarizeExtension, DiarizeOptions, Model, SortformerDiarizeOptions, SortformerPreset,
+    SpeakerSegment,
 };
 
 /// Result of a labelling pass.
@@ -210,28 +211,21 @@ async fn run_diarizer(model_path: PathBuf, audio: Vec<f32>) -> Result<Vec<Speake
         let model = Model::load(&model_path)
             .map_err(|e| anyhow!("Failed to load the speaker model: {}", e))?;
         let mut session = model
-            .session()
+            .diarize_session()
             .map_err(|e| anyhow!("Failed to open a speaker session: {}", e))?;
 
-        let options = RunOptions {
-            // VERY_HIGH_LATENCY is the offline operating point: ~30s of
-            // lookahead, which costs nothing on a recording that already
-            // finished, and it is the point upstream's 14.7% AMI DER was
-            // measured at. `diarize` is left at its default deliberately —
-            // sortformer sets DIARIZATION as a family invariant and populates
-            // speaker segments straight from the probabilities, so the runtime
-            // toggle has nothing to switch.
-            family: Some(RunExtension::Sortformer(SortformerStreamOptions {
+        let options = DiarizeOptions {
+            // The recording is complete, so we can afford ~30s of lookahead.
+            family: Some(DiarizeExtension::Sortformer(SortformerDiarizeOptions {
                 preset: Some(SortformerPreset::VeryHighLatency),
             })),
-            ..Default::default()
         };
 
-        let transcript = session
+        let turns = session
             .run(&audio, &options)
             .map_err(|e| anyhow!("Speaker detection failed: {}", e))?;
         info!("Diarizer run took {:?}", started.elapsed());
-        Ok(transcript.speaker_segments)
+        Ok(turns)
     })
     .await
     .map_err(|e| anyhow!("Speaker detection task panicked: {}", e))?

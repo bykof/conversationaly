@@ -81,7 +81,13 @@ pub fn start_transcription_task<R: Runtime>(
             }
         };
 
-        let streaming = session.model().capabilities().supports_streaming;
+        let streaming = match session.model().capabilities() {
+            Ok(caps) => caps.supports_streaming,
+            Err(e) => {
+                TauriSink::fatal(&app, &format!("Failed to read model capabilities: {e}"));
+                return;
+            }
+        };
         let model_name = engine.get_current_model().await;
         let diarizes = model_name.as_deref().is_some_and(crate::config::model_diarizes);
         info!(
