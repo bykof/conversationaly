@@ -17,10 +17,10 @@
 # detour. Drop it from the instructions once the app is signed and notarized.
 
 cask "conversationaly" do
-  version "1.3.0"
-  sha256 "5e524385de6fd1868ae42dbfd4803c8fd73ee1bb809cd5cd1009b3ed57f25b03"
+  version "1.5.0"
+  sha256 "5f773e54e6a1361b207311cb5592111dcfe4063648ab83fe9e606239172f7710"
 
-  url "https://github.com/bykof/conversationaly/releases/download/v#{version}/conversationaly_#{version}_aarch64.dmg",
+  url "https://github.com/bykof/conversationaly/releases/download/v#{version}/Conversationaly_#{version}_aarch64.dmg",
       verified: "github.com/bykof/conversationaly/"
   name "Conversationaly"
   desc "Privacy-first meeting assistant that transcribes and summarizes locally"
@@ -31,7 +31,7 @@ cask "conversationaly" do
   depends_on arch: :arm64
   depends_on macos: ">= :ventura"
 
-  app "conversationaly.app"
+  app "Conversationaly.app"
 
   # ~/Movies/conversationaly-recordings is deliberately absent: those are the
   # user's own meeting recordings, not app state, and zap must not delete them.
