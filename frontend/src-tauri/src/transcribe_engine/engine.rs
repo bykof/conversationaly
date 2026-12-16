@@ -189,7 +189,7 @@ impl TranscribeEngine {
                 description: entry.description.to_string(),
                 streaming: entry.streaming,
                 languages: entry.languages.iter().map(|s| s.to_string()).collect(),
-                recommended: crate::config::is_recommended_model(name),
+                recommended: crate::config::RECOMMENDED_MODELS.contains(&name),
                 diarizes: crate::config::model_diarizes(name),
             });
         }
@@ -685,7 +685,7 @@ pub fn default_model_name() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{RECOMMENDED_IMPORT_MODELS, RECOMMENDED_LIVE_MODELS};
+    use crate::config::RECOMMENDED_MODELS;
 
     /// A segment whose decode hit the generation cap must still yield its text:
     /// dropping it aborted the entire retranscription of a meeting on one
@@ -735,23 +735,12 @@ mod tests {
             TRANSCRIBE_MODEL_CATALOG.iter().any(|e| e.streaming),
             "no live-capable model left in the catalog"
         );
-        // The default is the one deliberate exception: it trades streaming for
-        // WER. Every other recommendation still has to stream, so a batch-only
-        // row cannot pick up the label by accident.
-        for name in RECOMMENDED_LIVE_MODELS {
-            let m = transcribe_model(name).expect("recommended live model not in catalog");
-            assert!(
-                m.streaming || *name == DEFAULT_TRANSCRIBE_MODEL,
-                "{} is recommended for live but cannot stream",
-                name
-            );
-        }
-        for name in RECOMMENDED_IMPORT_MODELS {
-            assert!(
-                transcribe_model(name).is_some(),
-                "recommended import model {} not in catalog",
-                name
-            );
+        assert_eq!(RECOMMENDED_MODELS.len(), 2);
+        assert!(RECOMMENDED_MODELS.contains(&"gigaam-multilingual-v2-e2e-rnnt-q8"));
+        for streaming in [false, true] {
+            assert!(TRANSCRIBE_MODEL_CATALOG.iter().any(|m| {
+                m.streaming == streaming && RECOMMENDED_MODELS.contains(&m.name)
+            }));
         }
     }
 

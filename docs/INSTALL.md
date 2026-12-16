@@ -4,7 +4,7 @@ Prebuilt installers are on the [Releases page](https://github.com/bykof/conversa
 
 | Platform | File |
 | --- | --- |
-| macOS (Apple Silicon) | `conversationaly_<version>_aarch64.dmg` |
+| macOS (Apple Silicon) | `Conversationaly_<version>_aarch64.dmg` |
 | Windows (x64) | `conversationaly_<version>_x64-setup.exe` |
 | Linux | `.deb` / `.rpm` / `.AppImage` |
 
@@ -45,7 +45,7 @@ afterwards.
 Or do the same thing in one command:
 
 ```bash
-xattr -dr com.apple.quarantine /Applications/conversationaly.app
+xattr -dr com.apple.quarantine /Applications/Conversationaly.app
 ```
 
 Then open the app normally. macOS will ask for microphone and screen-recording

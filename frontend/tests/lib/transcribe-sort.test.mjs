@@ -25,14 +25,14 @@ vm.runInNewContext(compiled, {
 });
 const { sortModels, MODEL_SORT_LABELS } = module.exports;
 
-const m = (name, accuracy, speed, size_mb) => ({ name, accuracy, speed, size_mb });
+const m = (name, accuracy, speed, size_mb, recommended = false) => ({ name, accuracy, speed, size_mb, recommended });
 
 // Catalog order is deliberately not quality/speed/size order, so each sort has
 // something to actually do.
 const models = [
   m('a', 'Decent', 'Slow', 900),
-  m('b', 'High', 'Very Fast', 700),
-  m('c', 'Good', 'Medium', 200),
+  m('b', 'High', 'Very Fast', 700, true),
+  m('c', 'Good', 'Medium', 200, true),
   m('d', 'High', 'Fast', 400),
 ];
 
@@ -40,7 +40,7 @@ const models = [
 // fail deepStrictEqual's prototype check even when the contents match.
 const names = (sort) => sortModels(models, sort).map((x) => x.name).join(',');
 
-assert.equal(names('catalog'), 'a,b,c,d', 'catalog order is untouched');
+assert.equal(names('catalog'), 'b,c,a,d', 'recommended models first, catalog order within each group');
 assert.equal(names('quality'), 'b,d,c,a', 'High > Good > Decent');
 assert.equal(names('speed'), 'b,d,c,a', 'Very Fast > Fast > Medium > Slow');
 assert.equal(names('size'), 'c,d,b,a', 'smallest download first');

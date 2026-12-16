@@ -285,6 +285,11 @@ function AppRoot({ children }: { children: React.ReactNode }) {
  * sidebar, the onboarding check, or any provider that assumes the main window.
  * Route groups would give the same isolation at the cost of moving every
  * existing route under a second root layout; this is one conditional.
+ *
+ * `startsWith`, not equality: `output: 'export'` emits nudge.html, and the
+ * nudge window loads it by that name, so the path is `/nudge.html` in a build
+ * and `/nudge` under `next dev`. Equality matched only the dev one, and the
+ * whole app shell mounted inside the card window in every release.
  */
 export default function RootLayout({
   children,
@@ -293,6 +298,8 @@ export default function RootLayout({
 }) {
   const pathname = usePathname()
 
+  const isNudge = pathname.startsWith('/nudge')
+
   return (
     <html lang="en" suppressHydrationWarning>
       <body className={`${fontVars} font-sans`}>
@@ -300,7 +307,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         {/* Same trick for dragged pane widths — no flash of the default rail. */}
         <script dangerouslySetInnerHTML={{ __html: PANES_INIT_SCRIPT }} />
-        {pathname === '/nudge' ? children : <AppRoot>{children}</AppRoot>}
+        {isNudge ? children : <AppRoot>{children}</AppRoot>}
       </body>
     </html>
   )

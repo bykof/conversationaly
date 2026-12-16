@@ -95,16 +95,12 @@ export const MODEL_SORT_LABELS: Record<ModelSort, string> = {
   size: 'Smallest first',
 };
 
-type SortableModel = Pick<ModelInfo, 'accuracy' | 'speed' | 'size_mb'>;
+type SortableModel = Pick<ModelInfo, 'accuracy' | 'speed' | 'size_mb' | 'recommended'>;
 
-/**
- * Sorts a copy. `catalog` is the Rust catalog's own order (live-capable first),
- * and because Array.sort is stable it is also the tiebreak for every other mode —
- * so equally-ranked rows never shuffle between renders.
- */
+/** Stable sorting keeps the original catalog order for ties. */
 export function sortModels<T extends SortableModel>(models: T[], sort: ModelSort): T[] {
-  if (sort === 'catalog') return models;
-  const compare: Record<Exclude<ModelSort, 'catalog'>, (a: T, b: T) => number> = {
+  const compare: Record<ModelSort, (a: T, b: T) => number> = {
+    catalog: (a, b) => Number(b.recommended) - Number(a.recommended),
     quality: (a, b) => ACCURACY_RANK[b.accuracy] - ACCURACY_RANK[a.accuracy],
     speed: (a, b) => SPEED_RANK[b.speed] - SPEED_RANK[a.speed],
     size: (a, b) => a.size_mb - b.size_mb,

@@ -47,31 +47,10 @@ pub fn is_builtin_transcript_provider(provider: &str) -> bool {
 /// word-by-word live text.
 pub const DEFAULT_TRANSCRIBE_MODEL: &str = "parakeet-tdt-0.6b-v3-q8";
 
-/// Models the picker marks "Recommended". Every catalog row is listed and
-/// selectable — this only decides which ones carry the label.
-///
-/// The live entries are streaming-native — the exception is the default, which
-/// trades that for WER (see `DEFAULT_TRANSCRIBE_MODEL`). The import entries are
-/// batch-only and only worth their latency on a file.
-pub const RECOMMENDED_LIVE_MODELS: &[&str] = &[
-    "parakeet-tdt-0.6b-v3-q8",
+/// One pick for each live mode: sentence-by-sentence and streaming.
+pub const RECOMMENDED_MODELS: &[&str] = &[
+    "gigaam-multilingual-v2-e2e-rnnt-q8",
     "nemotron-3.5-asr-streaming-0.6b-q8",
-    "nemotron-3.5-asr-streaming-0.6b-q4",
-    "moonshine-streaming-small-q8",
-    "moonshine-streaming-tiny-q8",
-    "moonshine-streaming-medium-q8",
-];
-
-/// Batch-only models worth surfacing for import and retranscription.
-///
-/// Both sit at the top of the Open ASR Leaderboard (granite-speech-4.1-2b 5.33%
-/// avg WER, cohere-transcribe-03-2026 5.42%), which is what a file is worth
-/// waiting for. whisper-large-v3-turbo is still in the catalog, just no longer
-/// the first thing offered; parakeet-tdt-0.6b-v3 is the live default, and on a
-/// file these two beat it.
-pub const RECOMMENDED_IMPORT_MODELS: &[&str] = &[
-    "granite-speech-4.1-2b-plus-q8",
-    "cohere-transcribe-03-2026-q8",
 ];
 
 /// One catalog row: a single quantization of a single transcribe.cpp variant.
@@ -512,6 +491,20 @@ pub const TRANSCRIBE_MODEL_CATALOG: &[TranscribeModel] = &[
         streaming: false,
         languages: &["zh", "en", "ja"],
         description: "FunASR Nano",
+    },
+    TranscribeModel {
+        name: "gigaam-multilingual-v2-e2e-rnnt-q8",
+        family: "GigaAM",
+        hf_repo: "gigaam-multilingual-v2-e2e-rnnt-gguf",
+        filename: "gigaam-multilingual-v2-e2e-rnnt-Q8_0.gguf",
+        size_mb: 828,
+        accuracy: "High",
+        wer: Some(1.96),
+        wer_set: "LibriSpeech test-clean",
+        speed: "Medium",
+        streaming: false,
+        languages: &["ru", "en", "kk", "ky", "uz", "be", "fr", "es", "ba", "ka", "hy", "ro", "tk", "az", "tg", "de", "it", "nl", "pl", "pt", "tt"],
+        description: "GigaAM",
     },
     TranscribeModel {
         name: "gigaam-v3-ctc-q8",
@@ -1388,12 +1381,6 @@ pub const SPEAKER_DIARIZER_NAME: &str = "diar_streaming_sortformer_4spk-v2.1";
 pub fn transcribe_model(name: &str) -> Option<&'static TranscribeModel> {
     TRANSCRIBE_MODEL_CATALOG.iter().find(|m| m.name == name)
 }
-
-/// Whether the picker labels this model "Recommended".
-pub fn is_recommended_model(name: &str) -> bool {
-    RECOMMENDED_LIVE_MODELS.contains(&name) || RECOMMENDED_IMPORT_MODELS.contains(&name)
-}
-
 
 #[cfg(test)]
 mod tests {
