@@ -754,7 +754,12 @@ pub async fn api_save_transcript<R: Runtime>(
     // Convert serde_json::Value to TranscriptSegment
     let transcripts_to_save: Vec<TranscriptSegment> = transcripts
         .into_iter()
-        .map(serde_json::from_value)
+        .map(|value| {
+            let mut segment: TranscriptSegment = serde_json::from_value(value)?;
+            // Client IDs are session-local. Imports already have durable IDs.
+            segment.id = format!("transcript-{}", uuid::Uuid::new_v4());
+            Ok::<_, serde_json::Error>(segment)
+        })
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| {
             log_error!("Failed to parse transcript segments: {}", e);

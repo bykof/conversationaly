@@ -32,7 +32,7 @@ pub fn sanitize_filename(name: &str) -> String {
 }
 
 /// Create a meeting folder with timestamp and return the path
-/// Creates structure: base_path/MeetingName_YYYY-MM-DD_HH-MM/
+/// Creates structure: base_path/MeetingName_YYYY-MM-DD_HH-MM_UUID/
 ///                    ├── .checkpoints/  (for incremental saves, optional)
 ///
 /// # Arguments
@@ -46,11 +46,12 @@ pub fn create_meeting_folder(
 ) -> Result<PathBuf> {
     let timestamp = Utc::now().format("%Y-%m-%d_%H-%M").to_string();
     let sanitized_name = sanitize_filename(meeting_name);
-    let folder_name = format!("{}_{}", sanitized_name, timestamp);
+    let folder_name = format!("{}_{}_{}", sanitized_name, timestamp, uuid::Uuid::new_v4());
     let meeting_folder = base_path.join(folder_name);
 
-    // Create main meeting folder
-    std::fs::create_dir_all(&meeting_folder)?;
+    // Import cancellation removes this directory, so it must belong to this operation.
+    std::fs::create_dir_all(base_path)?;
+    std::fs::create_dir(&meeting_folder)?;
 
     // Only create .checkpoints subdirectory if requested (when auto_save is true)
     if create_checkpoints_dir {
@@ -876,6 +877,16 @@ pub fn write_transcript_json_to_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_title_gets_independent_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().join("recordings");
+        let first = create_meeting_folder(&base, "Standup", true).unwrap();
+        let second = create_meeting_folder(&base, "Standup", false).unwrap();
+        std::fs::remove_dir_all(second).unwrap();
+        assert!(first.join(".checkpoints").is_dir());
+    }
 
     // ---- resampling characterisation helpers -------------------------------
     //

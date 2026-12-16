@@ -364,7 +364,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
             now.format("%Y-%m-%d_%H-%M-%S")
         )
     });
-    manager.set_meeting_name(Some(effective_meeting_name));
+    manager.configure_meeting(effective_meeting_name, app.clone());
 
     // Set up error callback
     let app_for_error = app.clone();
@@ -565,7 +565,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
             now.format("%Y-%m-%d_%H-%M-%S")
         )
     });
-    manager.set_meeting_name(Some(effective_meeting_name));
+    manager.configure_meeting(effective_meeting_name, app.clone());
 
     // Set up error callback
     let app_for_error = app.clone();
@@ -876,24 +876,13 @@ pub async fn stop_recording<R: Runtime>(
         let meeting_folder = manager.get_meeting_folder();
         let meeting_name = manager.get_meeting_name();
 
-        match tokio::time::timeout(
-            tokio::time::Duration::from_secs(300), // 5 minutes max for file I/O
-            manager.save_recording_only(&app)
-        ).await {
-            Ok(Ok(_)) => {
-                info!("✅ Recording data saved successfully during cleanup");
-            }
-            Ok(Err(e)) => {
-                warn!(
-                    "⚠️ Error during recording cleanup (transcripts preserved): {}",
-                    e
-                );
-                // Don't fail shutdown - transcripts are already preserved
-            }
-            Err(_) => {
-                warn!("⏱️ File I/O timeout (5 minutes) reached during save, continuing shutdown");
-                // Don't fail shutdown - transcripts are already preserved
-            }
+        let result = tokio::time::timeout(
+            tokio::time::Duration::from_secs(300),
+            manager.save_recording_only(&app),
+        ).await.unwrap_or_else(|_| Err(anyhow::anyhow!("Recording file save timed out")));
+        if let Err(e) = result {
+            warn!("Recording file save failed: {e}");
+            let _ = app.emit("recording-save-warning", e.to_string());
         }
 
         (meeting_folder, meeting_name)
@@ -909,13 +898,8 @@ pub async fn stop_recording<R: Runtime>(
     // Step 4.5: Prepare metadata for frontend (NO database save)
     // NOTE: We do NOT save to database here. The frontend will save after all transcripts are displayed.
     // This ensures the user sees all transcripts streaming in before the database save happens.
-    let (folder_path_str, meeting_name_str) = match (&meeting_folder, &meeting_name) {
-        (Some(path), Some(name)) => (
-            Some(path.to_string_lossy().to_string()),
-            Some(name.clone()),
-        ),
-        _ => (None, None),
-    };
+    let folder_path_str = meeting_folder.map(|path| path.to_string_lossy().to_string());
+    let meeting_name_str = meeting_name;
 
     info!("📤 Preparing recording metadata for frontend save");
     info!("   folder_path: {:?}", folder_path_str);
@@ -948,7 +932,7 @@ pub async fn stop_recording<R: Runtime>(
     // Update tray menu to reflect stopped state
     crate::tray::update_tray_menu(&app);
 
-    info!("🎉 Recording stopped successfully with ZERO transcript chunks lost");
+    info!("Recording stopped");
     Ok(())
 }
 

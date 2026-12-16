@@ -31,7 +31,7 @@ use anyhow::{anyhow, Result};
 use log::{info, warn};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 use transcribe_cpp::{
     DiarizeExtension, DiarizeOptions, Model, SortformerDiarizeOptions, SortformerPreset,
     SpeakerSegment,
@@ -47,12 +47,6 @@ pub struct DiarizationResult {
     pub unlabelled_count: usize,
     /// Distinct speakers found, capped by the model at four.
     pub speaker_count: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DiarizationError {
-    pub meeting_id: String,
-    pub error: String,
 }
 
 /// One transcript row, as much of it as the mapping needs.
@@ -86,39 +80,6 @@ async fn diarizer_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf> {
         .get_models_directory()
         .await
         .join(crate::config::SPEAKER_DIARIZER.filename))
-}
-
-/// Label the speakers in one meeting.
-///
-/// Errors rather than downloading if the diarizer is missing: pulling 139 MB as
-/// a side effect of a labelling request is the kind of surprise that a
-/// privacy-first app does not get to spring on anybody. The caller downloads
-/// deliberately, or reports the error.
-pub async fn label_speakers<R: Runtime>(
-    app: AppHandle<R>,
-    meeting_id: String,
-    meeting_folder_path: String,
-) -> Result<DiarizationResult> {
-    let _guard = RetranscriptionGuard::acquire().map_err(|e| anyhow!(e))?;
-
-    let result = run_diarization(&app, &meeting_id, &meeting_folder_path).await;
-
-    match &result {
-        Ok(res) => {
-            let _ = app.emit("diarization-complete", res);
-        }
-        Err(e) => {
-            let _ = app.emit(
-                "diarization-error",
-                DiarizationError {
-                    meeting_id: meeting_id.clone(),
-                    error: e.to_string(),
-                },
-            );
-        }
-    }
-
-    result
 }
 
 async fn run_diarization<R: Runtime>(
@@ -437,32 +398,17 @@ fn stamp_metadata(
 
 // Tauri commands
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DiarizationStarted {
-    pub meeting_id: String,
-}
-
-/// Kick off a labelling pass. Result arrives as `diarization-complete` /
-/// `diarization-error`.
+/// Return the result only to the caller that started this pass.
 #[tauri::command]
 pub async fn label_speakers_command<R: Runtime>(
     app: AppHandle<R>,
     meeting_id: String,
     meeting_folder_path: String,
-) -> Result<DiarizationStarted, String> {
-    if crate::audio::retranscription::is_retranscription_in_progress() {
-        return Err("Another transcript job is already running".to_string());
-    }
-
-    let started = DiarizationStarted {
-        meeting_id: meeting_id.clone(),
-    };
-    tauri::async_runtime::spawn(async move {
-        if let Err(e) = label_speakers(app, meeting_id, meeting_folder_path).await {
-            warn!("Speaker labelling failed: {}", e);
-        }
-    });
-    Ok(started)
+) -> Result<DiarizationResult, String> {
+    let _guard = RetranscriptionGuard::acquire()?;
+    run_diarization(&app, &meeting_id, &meeting_folder_path)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

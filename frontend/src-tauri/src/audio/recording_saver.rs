@@ -55,8 +55,8 @@ pub struct RecordingSaver {
     meeting_name: Option<String>,
     metadata: Option<MeetingMetadata>,
     transcript_segments: Arc<Mutex<Vec<TranscriptSegment>>>,
-    chunk_receiver: Option<mpsc::UnboundedReceiver<AudioChunk>>,
-    is_saving: Arc<Mutex<bool>>,
+    worker: Option<tokio::task::JoinHandle<Result<()>>>,
+    warn_on_failure: Option<Box<dyn Fn(&str) + Send + Sync>>,
     /// When transcripts.json was last written, so the incremental save can be
     /// rate-limited. See [`RecordingSaver::add_transcript_segment`].
     last_transcript_write: Arc<Mutex<Option<std::time::Instant>>>,
@@ -82,15 +82,17 @@ impl RecordingSaver {
             meeting_name: None,
             metadata: None,
             transcript_segments: Arc::new(Mutex::new(Vec::new())),
-            chunk_receiver: None,
-            is_saving: Arc::new(Mutex::new(false)),
+            worker: None,
+            warn_on_failure: None,
             last_transcript_write: Arc::new(Mutex::new(None)),
         }
     }
 
-    /// Set the meeting name for this recording session
-    pub fn set_meeting_name(&mut self, name: Option<String>) {
-        self.meeting_name = name;
+    pub fn configure<R: Runtime>(&mut self, name: String, app: AppHandle<R>) {
+        self.meeting_name = Some(name);
+        self.warn_on_failure = Some(Box::new(move |message| {
+            let _ = app.emit("recording-save-warning", message);
+        }));
     }
 
     /// Set device information in metadata
@@ -175,87 +177,40 @@ impl RecordingSaver {
     /// # Arguments
     /// * `auto_save` - If true, creates checkpoints and enables saving. If false, audio chunks are discarded.
     pub fn start_accumulation(&mut self, auto_save: bool) -> mpsc::UnboundedSender<AudioChunk> {
-        if auto_save {
-            info!("Initializing incremental audio saver for recording (auto-save ENABLED)");
-        } else {
-            info!("Starting recording without audio saving (auto-save DISABLED - transcripts only)");
-        }
-
-        // Create channel for receiving audio chunks
-        let (sender, receiver) = mpsc::unbounded_channel::<AudioChunk>();
-        self.chunk_receiver = Some(receiver);
-
-        // Initialize meeting folder and incremental saver ONLY if auto_save is enabled
-        if auto_save {
-            if let Some(name) = self.meeting_name.clone() {
-                match self.initialize_meeting_folder(&name, true) {
-                    Ok(()) => info!("Successfully initialized meeting folder with checkpoints"),
-                    Err(e) => {
-                        error!("Failed to initialize meeting folder: {}", e);
-                        // Continue anyway - will use fallback flat structure
+        let (sender, mut receiver) = mpsc::unbounded_channel();
+        let init = match self.meeting_name.clone() {
+            Some(name) => self.initialize_meeting_folder(
+                &super::recording_preferences::get_default_recordings_folder(),
+                &name,
+                auto_save,
+            ),
+            None => Ok(()),
+        };
+        let saver = self.incremental_saver.clone();
+        let notify = self.warn_on_failure.take();
+        self.worker = Some(tokio::spawn(async move {
+            let result = async {
+                init?;
+                if let Some(saver) = saver {
+                    while let Some(chunk) = receiver.recv().await {
+                        // A failed checkpoint stays buffered. Stop here before another chunk
+                        // can trigger another encode of an ever-growing buffer.
+                        saver.lock().await.add_chunk(chunk)?;
                     }
+                }
+                Ok::<_, anyhow::Error>(())
+            }
+            .await;
+            if let Err(e) = &result {
+                error!("Recording file write failed: {e}");
+                if let Some(notify) = notify {
+                    notify(&format!(
+                        "File saving stopped. Transcription continues. {e}"
+                    ));
                 }
             }
-        } else {
-            // When auto_save is false, still create meeting folder for transcripts/metadata
-            // but skip .checkpoints directory
-            if let Some(name) = self.meeting_name.clone() {
-                match self.initialize_meeting_folder(&name, false) {
-                    Ok(()) => info!("Successfully initialized meeting folder (transcripts only)"),
-                    Err(e) => {
-                        error!("Failed to initialize meeting folder: {}", e);
-                    }
-                }
-            }
-        }
-
-        // Start accumulation task
-        let is_saving_clone = self.is_saving.clone();
-        let incremental_saver_arc = self.incremental_saver.clone();
-        let save_audio = auto_save;
-
-        if let Some(mut receiver) = self.chunk_receiver.take() {
-            tokio::spawn(async move {
-                info!("Recording saver accumulation task started (save_audio: {})", save_audio);
-
-                while let Some(chunk) = receiver.recv().await {
-                    // Check if we should continue
-                    let should_continue = if let Ok(is_saving) = is_saving_clone.lock() {
-                        *is_saving
-                    } else {
-                        false
-                    };
-
-                    if !should_continue {
-                        break;
-                    }
-
-                    // Only process audio chunks if auto_save is enabled
-                    if save_audio {
-                        // Add chunk to incremental saver
-                        if let Some(saver_arc) = &incremental_saver_arc {
-                            let mut saver_guard = saver_arc.lock().await;
-                            if let Err(e) = saver_guard.add_chunk(chunk) {
-                                error!("Failed to add chunk to incremental saver: {}", e);
-                            }
-                        } else {
-                            error!("Incremental saver not available while accumulating");
-                        }
-                    } else {
-                        // auto_save is false: discard audio chunk (no-op)
-                        // Transcription already happened in the pipeline before this point
-                    }
-                }
-
-                info!("Recording saver accumulation task ended");
-            });
-        }
-
-        // Set saving flag
-        if let Ok(mut is_saving) = self.is_saving.lock() {
-            *is_saving = true;
-        }
-
+            result
+        }));
         sender
     }
 
@@ -264,12 +219,13 @@ impl RecordingSaver {
     /// # Arguments
     /// * `meeting_name` - Name of the meeting
     /// * `create_checkpoints` - Whether to create .checkpoints/ directory and IncrementalAudioSaver
-    fn initialize_meeting_folder(&mut self, meeting_name: &str, create_checkpoints: bool) -> Result<()> {
-        // Load preferences to get base recordings folder
-        let base_folder = super::recording_preferences::get_default_recordings_folder();
-
-        // Create meeting folder structure (with or without .checkpoints/ subdirectory)
-        let meeting_folder = create_meeting_folder(&base_folder, meeting_name, create_checkpoints)?;
+    fn initialize_meeting_folder(
+        &mut self,
+        base_folder: &PathBuf,
+        meeting_name: &str,
+        create_checkpoints: bool,
+    ) -> Result<()> {
+        let meeting_folder = create_meeting_folder(base_folder, meeting_name, create_checkpoints)?;
 
         // Only initialize incremental saver if checkpoints are needed (auto_save is true)
         if create_checkpoints {
@@ -422,79 +378,9 @@ impl RecordingSaver {
     ) -> Result<Option<String>, String> {
         info!("Stopping recording saver");
 
-        // Stop accumulation
-        if let Ok(mut is_saving) = self.is_saving.lock() {
-            *is_saving = false;
-        }
-
-        // Give time for final chunks
-        tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
-
-        // Check if incremental saver exists (indicates auto_save was enabled)
-        let should_save_audio = self.incremental_saver.is_some();
-
-        if !should_save_audio {
-            info!("⚠️  No audio saver initialized (auto-save was disabled) - skipping audio finalization");
-            info!("✅ Transcripts and metadata already saved incrementally");
+        let Some(final_audio_path) = self.finish_files(recording_duration).await? else {
             return Ok(None);
-        }
-
-        // Finalize incremental saver (merge checkpoints into final audio.mp4)
-        let final_audio_path = if let Some(saver_arc) = &self.incremental_saver {
-            let mut saver = saver_arc.lock().await;
-            match saver.finalize().await {
-                Ok(path) => {
-                    info!("✅ Successfully finalized audio: {}", path.display());
-                    path
-                }
-                Err(e) => {
-                    error!("❌ Failed to finalize incremental saver: {}", e);
-                    return Err(format!("Failed to finalize audio: {}", e));
-                }
-            }
-        } else {
-            error!("No incremental saver initialized - cannot save recording");
-            return Err("No incremental saver initialized".to_string());
         };
-
-        // Save final transcripts.json with validation
-        if let Some(folder) = &self.meeting_folder {
-            if let Err(e) = self.write_transcript_files(folder) {
-                error!("❌ Failed to write final transcripts: {}", e);
-                return Err(format!("Failed to save transcripts: {}", e));
-            }
-
-            // Verify transcripts were written correctly
-            let transcript_path = folder.join("transcripts.json");
-            if !transcript_path.exists() {
-                error!("❌ Transcript file was not created at: {}", transcript_path.display());
-                return Err("Transcript file verification failed".to_string());
-            }
-            info!("✅ Transcripts saved and verified at: {}", transcript_path.display());
-        }
-
-        // Update metadata to completed status with actual recording duration
-        if let (Some(folder), Some(mut metadata)) = (&self.meeting_folder, self.metadata.clone()) {
-            metadata.status = "completed".to_string();
-            metadata.completed_at = Some(chrono::Utc::now().to_rfc3339());
-
-            // Use actual recording duration from RecordingState (more accurate than transcript segments)
-            // Falls back to last transcript segment if duration not provided
-            metadata.duration_seconds = recording_duration.or_else(|| {
-                if let Ok(segments) = self.transcript_segments.lock() {
-                    segments.last().map(|seg| seg.audio_end_time)
-                } else {
-                    None
-                }
-            });
-
-            if let Err(e) = self.write_metadata(folder, &metadata) {
-                error!("❌ Failed to update metadata to completed: {}", e);
-                return Err(format!("Failed to update metadata: {}", e));
-            }
-
-            info!("✅ Metadata updated with duration: {:?}s", metadata.duration_seconds);
-        }
 
         // Emit save event with audio and transcript paths
         let save_event = serde_json::json!({
@@ -516,6 +402,79 @@ impl RecordingSaver {
         }
 
         Ok(Some(final_audio_path.to_string_lossy().to_string()))
+    }
+
+    async fn finish_files(
+        &mut self,
+        recording_duration: Option<f64>,
+    ) -> Result<Option<PathBuf>, String> {
+        // The pipeline has dropped its sender. Drain the queue before merging audio.
+        let audio = self.finish_audio().await;
+        // A failed audio merge must never prevent the last transcript write.
+        self.finish_transcripts(recording_duration, audio.is_ok())?;
+        audio
+    }
+
+    async fn finish_audio(&mut self) -> Result<Option<PathBuf>, String> {
+        if let Some(worker) = self.worker.take() {
+            worker
+                .await
+                .map_err(|e| format!("Recording writer stopped: {e}"))?
+                .map_err(|e| format!("Recording file write failed: {e}"))?;
+        }
+        let Some(saver) = &self.incremental_saver else {
+            return Ok(None);
+        };
+        saver
+            .lock()
+            .await
+            .finalize()
+            .await
+            .map(Some)
+            .map_err(|e| format!("Failed to finalize audio: {e}"))
+    }
+
+    fn finish_transcripts(&self, recording_duration: Option<f64>, audio_ok: bool) -> Result<(), String> {
+        // Save final transcripts.json with validation
+        if let Some(folder) = &self.meeting_folder {
+            if let Err(e) = self.write_transcript_files(folder) {
+                error!("❌ Failed to write final transcripts: {}", e);
+                return Err(format!("Failed to save transcripts: {}", e));
+            }
+
+            // Verify transcripts were written correctly
+            let transcript_path = folder.join("transcripts.json");
+            if !transcript_path.exists() {
+                error!("❌ Transcript file was not created at: {}", transcript_path.display());
+                return Err("Transcript file verification failed".to_string());
+            }
+            info!("✅ Transcripts saved and verified at: {}", transcript_path.display());
+        }
+
+        // Record the final status even if only the transcript survived.
+        if let (Some(folder), Some(mut metadata)) = (&self.meeting_folder, self.metadata.clone()) {
+            metadata.status = if audio_ok { "completed" } else { "error" }.to_string();
+            metadata.completed_at = Some(chrono::Utc::now().to_rfc3339());
+
+            // Use actual recording duration from RecordingState (more accurate than transcript segments)
+            // Falls back to last transcript segment if duration not provided
+            metadata.duration_seconds = recording_duration.or_else(|| {
+                if let Ok(segments) = self.transcript_segments.lock() {
+                    segments.last().map(|seg| seg.audio_end_time)
+                } else {
+                    None
+                }
+            });
+
+            if let Err(e) = self.write_metadata(folder, &metadata) {
+                error!("❌ Failed to update metadata to completed: {}", e);
+                return Err(format!("Failed to update metadata: {}", e));
+            }
+
+            info!("✅ Metadata updated with duration: {:?}s", metadata.duration_seconds);
+        }
+
+        Ok(())
     }
 
     /// Get the meeting folder path (for passing to backend)
@@ -541,5 +500,67 @@ impl RecordingSaver {
 impl Default for RecordingSaver {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::recording_state::DeviceType;
+
+    #[tokio::test]
+    async fn transcript_only_stop_flushes_the_last_update_and_completes_metadata() {
+        let root = tempfile::tempdir().unwrap();
+        let mut saver = RecordingSaver::new();
+        saver
+            .initialize_meeting_folder(&root.path().to_owned(), "Meeting", false)
+            .unwrap();
+        saver.add_transcript_chunk("first".into());
+        saver.add_transcript_chunk("last".into());
+        assert_eq!(saver.finish_files(Some(12.0)).await.unwrap(), None);
+        let folder = saver.get_meeting_folder().unwrap();
+        for file in ["transcripts.json", "transcript.md"] {
+            assert!(std::fs::read_to_string(folder.join(file))
+                .unwrap()
+                .contains("last"));
+        }
+        let metadata: MeetingMetadata =
+            serde_json::from_slice(&std::fs::read(folder.join("metadata.json")).unwrap()).unwrap();
+        assert_eq!(metadata.status, "completed");
+        assert_eq!(metadata.duration_seconds, Some(12.0));
+    }
+
+    #[tokio::test]
+    async fn broken_checkpoint_stops_the_writer_and_preserves_transcripts() {
+        let root = tempfile::tempdir().unwrap();
+        let mut saver = RecordingSaver::new();
+        saver
+            .initialize_meeting_folder(&root.path().to_owned(), "Meeting", true)
+            .unwrap();
+        let folder = saver.get_meeting_folder().unwrap().clone();
+        std::fs::remove_dir(folder.join(".checkpoints")).unwrap();
+        let (warning, mut warnings) = mpsc::unbounded_channel();
+        saver.warn_on_failure = Some(Box::new(move |e| warning.send(e.to_owned()).unwrap()));
+        let sender = saver.start_accumulation(true);
+        sender
+            .send(AudioChunk {
+                data: vec![0.1; 48000 * 30],
+                sample_rate: 48000,
+                timestamp: 0.0,
+                chunk_id: 0,
+                device_type: DeviceType::Microphone,
+                mic_rms: 0.0,
+                sys_rms: 0.0,
+            })
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), sender.closed())
+            .await
+            .unwrap();
+        assert!(warnings.try_recv().is_ok());
+        saver.add_transcript_chunk("after failure".into());
+        assert!(saver.finish_files(None).await.is_err());
+        assert!(std::fs::read_to_string(folder.join("transcripts.json"))
+            .unwrap()
+            .contains("after failure"));
     }
 }

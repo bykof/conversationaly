@@ -233,7 +233,7 @@ export function SummaryPanel({
           aria-label="Set summary language"
         >
           <Languages size={18} />
-          <span className="hidden lg:inline">{effectiveLangLabel}</span>
+          <span className="hidden max-w-24 truncate @min-[26rem]/summary:inline">{effectiveLangLabel}</span>
           <ChevronDown size={14} className="text-ink-faint" />
         </Button>
       </PopoverTrigger>
@@ -255,7 +255,7 @@ export function SummaryPanel({
     // The review surface: a document, so it sits on the canvas rather than a
     // panel tint. It runs the full width of the pane — the divider sets the
     // measure, not a token.
-    <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+    <div className="@container/summary flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
       {/* Title area */}
       <div className="border-b border-line px-5 py-3">
         <EditableTitle

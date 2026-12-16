@@ -462,7 +462,7 @@ impl SummaryService {
         };
         let template_fingerprint = template_cache_fingerprint(&template);
 
-        let cache_source = build_summary_cache_source(
+        let mut cache_source = build_summary_cache_source(
             &text,
             &custom_prompt,
             &template_id,
@@ -476,6 +476,13 @@ impl SummaryService {
             custom_openai_temperature,
             custom_openai_top_p,
         );
+
+        // Older local summaries may have skipped transcript sections.
+        if matches!(provider, LLMProvider::Ollama | LLMProvider::BuiltInAI)
+            && crate::summary::processor::rough_token_count(&text) >= token_threshold
+        {
+            cache_source.transcript_fingerprint.insert_str(0, "v2:");
+        }
 
         let cached_english = match SummaryProcessesRepository::get_summary_data(&pool, &meeting_id).await {
             Err(e) => {

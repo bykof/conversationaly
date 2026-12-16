@@ -15,7 +15,6 @@ import { useTemplates } from '@/hooks/meeting-details/useTemplates';
 import { useCopyOperations } from '@/hooks/meeting-details/useCopyOperations';
 import { useMeetingOperations } from '@/hooks/meeting-details/useMeetingOperations';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useSpeakerLabelling } from '@/hooks/useSpeakerLabelling';
 
 export default function PageContent({
   meeting,
@@ -162,35 +161,6 @@ export default function PageContent({
     };
   }, [shouldAutoGenerate, meeting.id]); // Re-run if meeting changes
 
-  // Automatic speaker labelling, on the same "just came from recording" gate as
-  // auto-summary above. Independent of it: summaries never read speaker labels,
-  // so neither job has to wait for the other.
-  const { labelSpeakers } = useSpeakerLabelling({
-    meetingId: meeting.id,
-    meetingFolderPath: meeting.folder_path,
-    onComplete: onRefetchTranscripts,
-  });
-  const autoLabelledRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (!isAutoLabelSpeakers || !cameFromRecording) return;
-    if (!meeting.folder_path || meetingData.transcripts.length === 0) return;
-    // Once per meeting: this effect re-runs as transcripts page in.
-    if (autoLabelledRef.current === meeting.id) return;
-
-    autoLabelledRef.current = meeting.id;
-    // downloadIfMissing stays false: the user turned a setting on, they did not
-    // ask for a 139 MB download the moment a meeting ended.
-    labelSpeakers({ downloadIfMissing: false });
-  }, [
-    isAutoLabelSpeakers,
-    cameFromRecording,
-    meeting.id,
-    meeting.folder_path,
-    meetingData.transcripts.length,
-    labelSpeakers,
-  ]);
-
   return (
     // No mount choreography — see /DESIGN.md → Motion.
     <div className="flex h-screen flex-col bg-canvas">
@@ -215,6 +185,7 @@ export default function PageContent({
           meetingId={meeting.id}
           meetingFolderPath={meeting.folder_path}
           onRefetchTranscripts={onRefetchTranscripts}
+          autoLabelSpeakers={cameFromRecording && isAutoLabelSpeakers}
         />
         <SummaryPanel
           meeting={meeting}

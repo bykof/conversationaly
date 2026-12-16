@@ -323,20 +323,8 @@ impl RecordingManager {
         info!("Recording duration from state: {:?}s", recording_duration);
 
         // Save the recording with actual duration
-        match self.recording_saver.stop_and_save(app, recording_duration).await {
-            Ok(Some(file_path)) => {
-                info!("Recording saved successfully to: {}", file_path);
-            }
-            Ok(None) => {
-                debug!("Recording not saved (auto-save disabled or no audio data)");
-            }
-            Err(e) => {
-                error!("Failed to save recording: {}", e);
-                // Don't fail the stop operation if saving fails
-            }
-        }
-
-        debug!("Recording save operation completed");
+        self.recording_saver.stop_and_save(app, recording_duration).await
+            .map_err(anyhow::Error::msg)?;
         Ok(())
     }
 
@@ -362,20 +350,8 @@ impl RecordingManager {
         }
 
         // Save the recording with actual duration
-        match self.recording_saver.stop_and_save(app, recording_duration).await {
-            Ok(Some(file_path)) => {
-                info!("Recording saved successfully to: {}", file_path);
-            }
-            Ok(None) => {
-                info!("Recording not saved (auto-save disabled or no audio data)");
-            }
-            Err(e) => {
-                error!("Failed to save recording: {}", e);
-                // Don't fail the stop operation if saving fails
-            }
-        }
-
-        info!("Recording manager stopped");
+        self.recording_saver.stop_and_save(app, recording_duration).await
+            .map_err(anyhow::Error::msg)?;
         Ok(())
     }
 
@@ -460,8 +436,8 @@ impl RecordingManager {
     }
 
     /// Set the meeting name for this recording session
-    pub fn set_meeting_name(&mut self, name: Option<String>) {
-        self.recording_saver.set_meeting_name(name);
+    pub fn configure_meeting<R: tauri::Runtime>(&mut self, name: String, app: tauri::AppHandle<R>) {
+        self.recording_saver.configure(name, app);
     }
 
     /// Add a structured transcript segment to be saved later

@@ -1,6 +1,8 @@
 // Audio file import module - allows importing external audio files as new meetings
 
+#[cfg(test)]
 use crate::api::TranscriptSegment;
+use crate::database::repositories::transcript::TranscriptsRepository;
 use crate::audio::decoder::{decode_audio_file, decode_audio_file_with_progress};
 use crate::audio::vad::get_speech_chunks_with_progress;
 use crate::state::AppState;
@@ -12,7 +14,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_dialog::DialogExt;
-use uuid::Uuid;
 
 use super::audio_processing::create_meeting_folder;
 use super::common::{
@@ -639,11 +640,11 @@ async fn run_import<R: Runtime>(
         .try_state::<AppState>()
         .ok_or_else(|| anyhow!("App state not available"))?;
 
-    let meeting_id = create_meeting_with_transcripts(
+    let meeting_id = TranscriptsRepository::save_transcript(
         app_state.db_manager.pool(),
         &title,
         &segments,
-        meeting_folder.to_string_lossy().to_string(),
+        Some(meeting_folder.to_string_lossy().to_string()),
     )
     .await?;
 
@@ -691,67 +692,6 @@ fn emit_progress<R: Runtime>(app: &AppHandle<R>, stage: &str, progress: u32, mes
     );
 }
 
-
-/// Create a new meeting with transcripts in the database
-async fn create_meeting_with_transcripts(
-    pool: &sqlx::SqlitePool,
-    title: &str,
-    segments: &[TranscriptSegment],
-    folder_path: String,
-) -> Result<String> {
-    let meeting_id = format!("meeting-{}", Uuid::new_v4());
-    let now = chrono::Utc::now();
-
-    // Start transaction
-    let mut conn = pool.acquire().await.map_err(|e| anyhow!("DB error: {}", e))?;
-    let mut tx = sqlx::Connection::begin(&mut *conn)
-        .await
-        .map_err(|e| anyhow!("Failed to start transaction: {}", e))?;
-
-    // Insert meeting
-    sqlx::query(
-        "INSERT INTO meetings (id, title, created_at, updated_at, folder_path)
-         VALUES (?, ?, ?, ?, ?)",
-    )
-    .bind(&meeting_id)
-    .bind(title)
-    .bind(now)
-    .bind(now)
-    .bind(&folder_path)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| anyhow!("Failed to create meeting: {}", e))?;
-
-    // Insert transcripts
-    for segment in segments {
-        sqlx::query(
-            "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&segment.id)
-        .bind(&meeting_id)
-        .bind(&segment.text)
-        .bind(&segment.timestamp)
-        .bind(segment.audio_start_time)
-        .bind(segment.audio_end_time)
-        .bind(segment.duration)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| anyhow!("Failed to insert transcript: {}", e))?;
-    }
-
-    tx.commit()
-        .await
-        .map_err(|e| anyhow!("Failed to commit transaction: {}", e))?;
-
-    info!(
-        "Created meeting '{}' with {} transcripts",
-        meeting_id,
-        segments.len()
-    );
-
-    Ok(meeting_id)
-}
 
 /// Get or initialize the transcription engine, loading the configured model.
 ///

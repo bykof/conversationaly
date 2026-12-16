@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect } from 'react';
+import { toast } from 'sonner';
 import { listen } from '@tauri-apps/api/event';
 import { useRecordingStop } from '@/hooks/useRecordingStop';
 
@@ -26,6 +27,18 @@ export function RecordingPostProcessingProvider({ children }: { children: React.
   const {
     handleRecordingStop,
   } = useRecordingStop(setIsRecording, setIsRecordingDisabled);
+
+  useEffect(() => {
+    const listener = listen<string>('recording-save-warning', ({ payload }) => {
+      toast.warning('Recording files may be incomplete', {
+        id: 'recording-save-warning',
+        description: payload,
+        duration: Infinity,
+        closeButton: true,
+      });
+    });
+    return () => { void listener.then(unlisten => unlisten()); };
+  }, []);
 
   useEffect(() => {
     let unlistenFn: (() => void) | undefined;

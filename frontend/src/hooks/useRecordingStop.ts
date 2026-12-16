@@ -92,6 +92,8 @@ export function useRecordingStop(
             // Store folder_path and meeting_name for later use in handleRecordingStop
             if (folder_path) {
               sessionStorage.setItem('last_recording_folder_path', folder_path);
+            } else {
+              sessionStorage.removeItem('last_recording_folder_path');
             }
             if (meeting_name) {
               sessionStorage.setItem('last_recording_meeting_name', meeting_name);
@@ -308,7 +310,7 @@ export function useRecordingStop(
           setStatus(RecordingStatus.COMPLETED);
 
           // Show success toast with navigation option
-          toast.success('Recording saved successfully!', {
+          toast.success('Transcript saved', {
             description: `${freshTranscripts.length} transcript segments saved.`,
             action: {
               label: 'View Meeting',

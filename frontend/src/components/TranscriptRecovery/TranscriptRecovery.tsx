@@ -19,7 +19,8 @@ import {
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { MeetingMetadata, StoredTranscript } from '@/services/indexedDBService';
+import { MeetingMetadata } from '@/services/indexedDBService';
+import type { Transcript } from '@/types';
 import { cn } from '@/lib/utils';
 
 interface TranscriptRecoveryProps {
@@ -28,7 +29,7 @@ interface TranscriptRecoveryProps {
   recoverableMeetings: MeetingMetadata[];
   onRecover: (meetingId: string) => Promise<any>;
   onDelete: (meetingId: string) => Promise<void>;
-  onLoadPreview: (meetingId: string) => Promise<StoredTranscript[]>;
+  onLoadPreview: (meetingId: string) => Promise<Transcript[]>;
 }
 
 export function TranscriptRecovery({
@@ -40,7 +41,7 @@ export function TranscriptRecovery({
   onLoadPreview,
 }: TranscriptRecoveryProps) {
   const [selectedMeetingId, setSelectedMeetingId] = useState<string | null>(null);
-  const [previewTranscripts, setPreviewTranscripts] = useState<StoredTranscript[]>([]);
+  const [previewTranscripts, setPreviewTranscripts] = useState<Transcript[]>([]);
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
   const [isRecovering, setIsRecovering] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);

@@ -4,6 +4,8 @@
  * to enable recovery after app crashes or unexpected closures.
  */
 
+import type { Transcript, TranscriptUpdate } from '@/types';
+
 // Database schema interfaces
 export interface MeetingMetadata {
   meetingId: string;          // Primary key: "meeting-{timestamp}"
@@ -15,18 +17,19 @@ export interface MeetingMetadata {
   folderPath?: string;        // Path to recording folder
 }
 
-export interface StoredTranscript {
-  id?: number;                // Auto-increment primary key
-  meetingId: string;          // Foreign key to meetings store
-  text: string;               // Transcript text
-  timestamp: string;          // ISO 8601 timestamp
-  confidence: number;         // Whisper confidence score
-  sequenceId: number;         // Sequence number for ordering
-  storedAt: number;           // Unix timestamp when saved
-  audio_start_time?: number;  // Recording-relative start time in seconds
-  audio_end_time?: number;    // Recording-relative end time in seconds
-  duration?: number;          // Duration in seconds
-  [key: string]: any;         // Allow additional fields from TranscriptUpdate
+type StoredTranscript = Omit<Transcript, 'id'> & {
+  id?: number;
+  meetingId: string;
+  storedAt: number;
+  sequenceId?: number;
+};
+
+export function restoreTranscripts(rows: StoredTranscript[]): Transcript[] {
+  return rows.map(({ id, meetingId, storedAt, sequenceId, ...segment }, i) => ({
+    ...segment,
+    id: String(id ?? i),
+    sequence_id: segment.sequence_id ?? sequenceId ?? i,
+  })).sort((a, b) => a.sequence_id - b.sequence_id);
 }
 
 class IndexedDBService {
@@ -230,7 +233,7 @@ class IndexedDBService {
   /**
    * Save a transcript segment
    */
-  async saveTranscript(meetingId: string, transcript: any): Promise<void> {
+  async saveTranscript(meetingId: string, transcript: TranscriptUpdate): Promise<void> {
     try {
       if (!this.db) await this.init();
 
@@ -276,7 +279,7 @@ class IndexedDBService {
   /**
    * Get all transcripts for a meeting
    */
-  async getTranscripts(meetingId: string): Promise<StoredTranscript[]> {
+  async getTranscripts(meetingId: string): Promise<Transcript[]> {
     try {
       if (!this.db) await this.init();
 
@@ -287,10 +290,7 @@ class IndexedDBService {
       return new Promise((resolve, reject) => {
         const request = index.getAll(meetingId);
         request.onsuccess = () => {
-          const transcripts = request.result as StoredTranscript[];
-          // Sort by sequence ID
-          transcripts.sort((a, b) => a.sequenceId - b.sequenceId);
-          resolve(transcripts);
+          resolve(restoreTranscripts(request.result));
         };
         request.onerror = () => reject(request.error);
       });

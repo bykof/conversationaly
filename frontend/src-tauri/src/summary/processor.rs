@@ -203,48 +203,27 @@ pub fn chunk_text(text: &str, chunk_size_tokens: usize, overlap_tokens: usize) -
     let chunk_size_chars = (chunk_size_tokens as f64 * chars_per_token).ceil() as usize;
     let overlap_chars = (overlap_tokens as f64 * chars_per_token).ceil() as usize;
 
-    // Collect characters for indexing (needed for proper Unicode support)
     let chars: Vec<char> = text.chars().collect();
-    let total_chars = chars.len();
-
-    if total_chars <= chunk_size_chars {
-        info!("Text is shorter than chunk size, returning as a single chunk.");
-        return vec![text.to_string()];
-    }
-
+    let overlap = overlap_chars.min(chunk_size_chars - 1);
     let mut chunks = Vec::new();
-    let mut start_char = 0;
-    // Step is the size of the non-overlapping part of the window
-    let step = chunk_size_chars.saturating_sub(overlap_chars).max(1);
-
-    while start_char < total_chars {
-        let end_char = (start_char + chunk_size_chars).min(total_chars);
-
-        // Convert character indices to byte indices for string slicing
-        let start_byte: usize = chars[..start_char].iter().map(|c| c.len_utf8()).sum();
-        let mut end_byte: usize = chars[..end_char].iter().map(|c| c.len_utf8()).sum();
-
-        // Try to break at sentence or word boundary for cleaner chunks
-        if end_char < total_chars {
-            let slice = &text[start_byte..end_byte];
-            // Look for sentence boundary (period followed by space)
-            if let Some(last_period) = slice.rfind(". ") {
-                end_byte = start_byte + last_period + 2;
-            } else if let Some(last_space) = slice.rfind(' ') {
-                // Fall back to word boundary (space)
-                end_byte = start_byte + last_space + 1;
+    let mut start = 0;
+    while start < chars.len() {
+        let mut end = (start + chunk_size_chars).min(chars.len());
+        if end < chars.len() {
+            // Prefer a nearby sentence boundary, but always advance past the overlap.
+            let min_end = start + (chunk_size_chars / 2).max(overlap + 1);
+            let candidates = &chars[min_end - 1..end];
+            if let Some(i) = candidates.windows(2).rposition(|w| w == ['.', ' ']) {
+                end = min_end + i + 1;
+            } else if let Some(i) = candidates.iter().rposition(|c| c.is_whitespace()) {
+                end = min_end + i;
             }
         }
-
-        // Extract chunk
-        chunks.push(text[start_byte..end_byte].to_string());
-
-        if end_char >= total_chars {
+        chunks.push(chars[start..end].iter().collect());
+        if end == chars.len() {
             break;
         }
-
-        // Move to next chunk with overlap (in character units)
-        start_char += step;
+        start = end - overlap;
     }
 
     info!("Created {} chunks from text", chunks.len());
@@ -380,7 +359,11 @@ pub async fn generate_meeting_summary(
             );
 
             // Reserve 300 tokens for prompt overhead
-            let chunks = chunk_text(text, token_threshold - 300, 100);
+            let chunk_size = token_threshold.saturating_sub(300);
+            if chunk_size <= 100 {
+                return Err("Model context is too small to summarize this transcript".into());
+            }
+            let chunks = chunk_text(text, chunk_size, 100);
             let num_chunks = chunks.len();
             info!("Split transcript into {} chunks", num_chunks);
 
@@ -399,7 +382,7 @@ pub async fn generate_meeting_summary(
                 info!("Processing chunk {}/{}", i + 1, num_chunks);
                 let user_prompt_chunk = build_chunk_summary_user_prompt(chunk);
 
-                match generate_summary(
+                let summary = generate_summary(
                     client,
                     provider,
                     model_name,
@@ -415,26 +398,11 @@ pub async fn generate_meeting_summary(
                     cancellation_token,
                 )
                 .await
-                {
-                    Ok(summary) => {
-                        chunk_summaries.push(summary);
-                        info!("✓ Chunk {}/{} processed successfully", i + 1, num_chunks);
-                    }
-                    Err(e) => {
-                        // Check if error is due to cancellation
-                        if e.contains("cancelled") {
-                            return Err(e);
-                        }
-                        error!("Failed processing chunk {}/{}: {}", i + 1, num_chunks, e);
-                    }
+                .map_err(|e| format!("Failed processing chunk {}/{}: {}", i + 1, num_chunks, e))?;
+                if summary.trim().is_empty() {
+                    return Err(format!("Empty summary for chunk {}/{}", i + 1, num_chunks));
                 }
-            }
-
-            if chunk_summaries.is_empty() {
-                return Err(
-                    "Multi-level summarization failed: No chunks were processed successfully."
-                        .to_string(),
-                );
+                chunk_summaries.push(summary);
             }
 
             successful_chunk_count = chunk_summaries.len() as i64;
@@ -708,6 +676,47 @@ async fn normalize_markdown_to_english(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chunk_boundaries_preserve_the_entire_transcript() {
+        let text = format!("Opening. DECISION {}", "会議 ".repeat(6000));
+        let chunks = chunk_text(&text, 3700, 100);
+        let mut restored = chunks[0].clone();
+        for chunk in &chunks[1..] {
+            restored.extend(chunk.chars().skip(286));
+        }
+        assert_eq!(restored, text);
+    }
+
+    #[tokio::test]
+    async fn failed_chunk_aborts_before_combining() {
+        let template = crate::summary::templates::get_template("daily_standup").unwrap();
+        // Missing app data makes the built-in provider fail without loading a model.
+        let error = generate_meeting_summary(
+            &Client::new(),
+            &LLMProvider::BuiltInAI,
+            "",
+            "",
+            &"word ".repeat(3000),
+            "",
+            "daily_standup",
+            &template,
+            4000,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.starts_with("Failed processing chunk 1/2"), "{error}");
+    }
 
     #[test]
     fn chunk_summary_prompt_forces_english_base_output() {

@@ -7,7 +7,8 @@
 
 import { useState, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { indexedDBService, MeetingMetadata, StoredTranscript } from '@/services/indexedDBService';
+import { indexedDBService, MeetingMetadata } from '@/services/indexedDBService';
+import type { Transcript } from '@/types';
 import { storageService } from '@/services/storageService';
 import { applyPinnedSummaryLanguageToMeeting } from '@/lib/summary-language-preferences';
 import { toast } from 'sonner';
@@ -26,7 +27,7 @@ export interface UseTranscriptRecoveryReturn {
   isRecovering: boolean;
   checkForRecoverableTranscripts: () => Promise<void>;
   recoverMeeting: (meetingId: string) => Promise<{ success: boolean; audioRecoveryStatus?: AudioRecoveryStatus | null; meetingId?: string }>;
-  loadMeetingTranscripts: (meetingId: string) => Promise<StoredTranscript[]>;
+  loadMeetingTranscripts: (meetingId: string) => Promise<Transcript[]>;
   deleteRecoverableMeeting: (meetingId: string) => Promise<void>;
 }
 
@@ -92,12 +93,9 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
   /**
    * Load transcripts for preview
    */
-  const loadMeetingTranscripts = useCallback(async (meetingId: string): Promise<StoredTranscript[]> => {
+  const loadMeetingTranscripts = useCallback(async (meetingId: string): Promise<Transcript[]> => {
     try {
-      const transcripts = await indexedDBService.getTranscripts(meetingId);
-      // Sort by sequence ID
-      transcripts.sort((a, b) => (a.sequenceId || 0) - (b.sequenceId || 0));
-      return transcripts;
+      return await indexedDBService.getTranscripts(meetingId);
     } catch (error) {
       console.error('Failed to load meeting transcripts:', error);
       return [];
@@ -161,24 +159,10 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         };
       }
 
-      // 5. Convert StoredTranscripts to the format expected by storageService
-      const formattedTranscripts = transcripts.map((t, index) => ({
-        id: t.id?.toString() || `${Date.now()}-${index}`,
-        text: t.text,
-        timestamp: t.timestamp,
-        sequence_id: t.sequenceId || index,
-        chunk_start_time: (t as any).chunk_start_time,
-        is_partial: (t as any).is_partial || false,
-        confidence: t.confidence,
-        audio_start_time: (t as any).audio_start_time,
-        audio_end_time: (t as any).audio_end_time,
-        duration: (t as any).duration,
-      }));
-
-      // 6. Save to backend database using existing save utilities
+      // Save the recovered segments in playback order.
       const saveResponse = await storageService.saveMeeting(
         metadata.title,
-        formattedTranscripts,
+        transcripts,
         folderPath ?? null
       );
 
@@ -193,7 +177,7 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         });
       }
 
-      // 7. Mark as saved in IndexedDB
+      // Mark as saved in IndexedDB
       await indexedDBService.markMeetingSaved(meetingId);
 
 

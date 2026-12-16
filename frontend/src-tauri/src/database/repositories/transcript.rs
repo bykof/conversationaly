@@ -45,12 +45,11 @@ impl TranscriptsRepository {
 
         // 2. Save each transcript segment with audio timing fields
         for segment in transcripts {
-            let transcript_id = format!("transcript-{}", Uuid::new_v4());
             let result = sqlx::query(
                 "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
             )
-            .bind(&transcript_id)
+            .bind(&segment.id)
             .bind(&meeting_id)
             .bind(&segment.text)
             .bind(&segment.timestamp)

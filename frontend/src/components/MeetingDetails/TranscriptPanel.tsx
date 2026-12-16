@@ -29,6 +29,7 @@ interface TranscriptPanelProps {
   meetingId?: string;
   meetingFolderPath?: string | null;
   onRefetchTranscripts?: () => Promise<void>;
+  autoLabelSpeakers: boolean;
 }
 
 export function TranscriptPanel({
@@ -49,6 +50,7 @@ export function TranscriptPanel({
   meetingId,
   meetingFolderPath,
   onRefetchTranscripts,
+  autoLabelSpeakers,
 }: TranscriptPanelProps) {
   // Convert transcripts to segments if pagination is not used but we want virtualization
   const convertedSegments = useMemo(() => {
@@ -82,12 +84,14 @@ export function TranscriptPanel({
       {/* Title area */}
       <div className="border-b border-line p-3">
         <TranscriptButtonGroup
+          key={meetingId}
           transcriptCount={usePagination ? (totalCount ?? convertedSegments.length) : (transcripts?.length || 0)}
           onCopyTranscript={onCopyTranscript}
           onOpenMeetingFolder={onOpenMeetingFolder}
           meetingId={meetingId}
           meetingFolderPath={meetingFolderPath}
           onRefetchTranscripts={onRefetchTranscripts}
+          autoLabelSpeakers={autoLabelSpeakers}
         />
       </div>
 

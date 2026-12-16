@@ -1,6 +1,6 @@
 [package]
 name = "conversationaly"
-version = "1.5.1"
+version = "1.5.2"
 description = "A Tauri App for meeting minutes"
 authors = ["Sujith S"]
 license = "MIT"

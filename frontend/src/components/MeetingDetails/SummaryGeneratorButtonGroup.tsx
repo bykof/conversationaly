@@ -248,20 +248,19 @@ export function SummaryGeneratorButtonGroup({
         <Button
           variant="outline"
           size="sm"
-          className="text-danger-ink hover:bg-danger-soft xl:px-4"
+          className="text-danger-ink hover:bg-danger-soft"
           onClick={() => {
             onStopGeneration();
           }}
           title="Stop summary generation"
         >
-          <Square className="xl:mr-2" size={18} fill="currentColor" />
-          <span className="hidden lg:inline xl:inline">Stop</span>
+          <Square size={18} fill="currentColor" />
+          <span>Stop</span>
         </Button>
       ) : (
         <Button
           variant="outline"
           size="sm"
-          className="xl:px-4"
           onClick={() => {
             checkOllamaModelsAndGenerate();
           }}
@@ -276,13 +275,13 @@ export function SummaryGeneratorButtonGroup({
         >
           {isCheckingModels || isModelConfigLoading ? (
             <>
-              <Loader2 className="animate-spin xl:mr-2" size={18} />
-              <span className="hidden xl:inline">Processing...</span>
+              <Loader2 className="motion-safe:animate-spin" size={18} />
+              <span className="sr-only @min-[22rem]/summary:not-sr-only">Processing…</span>
             </>
           ) : (
             <>
-              <Sparkles className="xl:mr-2" size={18} />
-              <span className="hidden lg:inline xl:inline">{hasSummary ? 'Regenerate Summary' : 'Generate Summary'}</span>
+              <Sparkles size={18} />
+              <span>{hasSummary ? 'Regenerate' : 'Generate'}<span className="sr-only @min-[22rem]/summary:not-sr-only"> Summary</span></span>
             </>
           )}
         </Button>
@@ -299,7 +298,7 @@ export function SummaryGeneratorButtonGroup({
             title="Summary Settings"
           >
             <Settings />
-            <span className="hidden lg:inline">AI Model</span>
+            <span className="sr-only @min-[37rem]/summary:not-sr-only">AI Model</span>
           </Button>
         </DialogTrigger>
         <DialogContent
@@ -331,7 +330,7 @@ export function SummaryGeneratorButtonGroup({
               title="Select summary template"
             >
               <FileText />
-              <span className="hidden lg:inline">Template</span>
+              <span className="sr-only @min-[37rem]/summary:not-sr-only">Template</span>
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">

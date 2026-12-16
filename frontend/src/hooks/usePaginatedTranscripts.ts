@@ -90,7 +90,8 @@ export function usePaginatedTranscripts({
     // Load transcripts at specific offset
     const loadTranscriptsAtOffset = useCallback(async (
         offset: number,
-        append: boolean = true
+        append: boolean = true,
+        limit = DEFAULT_PAGE_SIZE,
     ): Promise<Transcript[]> => {
         if (!meetingId) return [];
 
@@ -99,7 +100,7 @@ export function usePaginatedTranscripts({
                 'api_get_meeting_transcripts',
                 {
                     meetingId,
-                    limit: DEFAULT_PAGE_SIZE,
+                    limit,
                     offset,
                 }
             );
@@ -153,19 +154,20 @@ export function usePaginatedTranscripts({
         }
     }, [hasMore, meetingId, loadTranscriptsAtOffset, isLoading]);
 
-    // Force refetch of data (e.g., after retranscription)
+    // Keep the editor and the automatic labelling guard mounted during refresh.
     const refetch = useCallback(async () => {
         if (!meetingId) return;
 
-        reset();
-        setIsLoading(true);
+        isLoadingRef.current = true;
+        setIsLoadingMore(true);
         try {
             await loadMetadata();
-            await loadTranscriptsAtOffset(0, false);
+            await loadTranscriptsAtOffset(0, false, Math.max(DEFAULT_PAGE_SIZE, offsetRef.current));
         } finally {
-            setIsLoading(false);
+            setIsLoadingMore(false);
+            isLoadingRef.current = false;
         }
-    }, [meetingId, reset, loadMetadata, loadTranscriptsAtOffset]);
+    }, [meetingId, loadMetadata, loadTranscriptsAtOffset]);
 
     // Initial load
     useEffect(() => {

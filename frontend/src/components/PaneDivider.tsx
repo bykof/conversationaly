@@ -55,6 +55,8 @@ export function PaneDivider({ pane, label }: { pane: PaneKey; label: string }) {
 
     // Capture so the pointer can leave the 5px target — and so a drag across
     // the transcript never turns into a text selection.
+    e.preventDefault();
+    e.currentTarget.focus({ preventScroll: true });
     e.currentTarget.setPointerCapture(e.pointerId);
     requested.current = rect.width;
     drag.current = { x: e.clientX, from: rect.width, ...boundsFor(rect) };

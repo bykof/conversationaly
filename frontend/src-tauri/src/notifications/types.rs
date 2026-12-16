@@ -127,7 +127,7 @@ impl Notification {
     pub fn recording_stopped() -> Self {
         Notification::new(
             "Conversationaly",
-            "Recording has been stopped and saved",
+            "Recording stopped",
             NotificationType::RecordingStopped
         )
         .with_priority(NotificationPriority::Normal)
