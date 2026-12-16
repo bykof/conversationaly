@@ -1,13 +1,10 @@
-import { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useAppVersion } from '@/hooks/useAppVersion';
-import { UpdateDialog } from './UpdateDialog';
-import { updateService, UpdateInfo } from '@/services/updateService';
+import { useUpdateCheckContext } from './UpdateCheckProvider';
 import { Button } from './ui/button';
 import { Mark, Wordmark } from './Logo';
 import { ConsoleToggle } from './ConsoleToggle';
 import { Loader2, RefreshCw } from 'lucide-react';
-import { toast } from 'sonner';
 
 /** What the product actually guarantees, as facts rather than pitch. */
 const FACTS = [
@@ -19,26 +16,7 @@ const FACTS = [
 
 export function About() {
   const currentVersion = useAppVersion();
-  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
-  const [isChecking, setIsChecking] = useState(false);
-  const [showUpdateDialog, setShowUpdateDialog] = useState(false);
-
-  const handleCheckForUpdates = async () => {
-    setIsChecking(true);
-    try {
-      const info = await updateService.checkForUpdates(true);
-      setUpdateInfo(info);
-      if (info.available) setShowUpdateDialog(true);
-      else toast.success('You are on the latest version');
-    } catch (error: any) {
-      console.error('Failed to check for updates:', error);
-      toast.error('Could not check for updates', {
-        description: error?.message || 'Unknown error',
-      });
-    } finally {
-      setIsChecking(false);
-    }
-  };
+  const { isChecking, checkNow } = useUpdateCheckContext();
 
   return (
     <div className="scrollbar-slim max-h-[75vh] overflow-y-auto pr-1">
@@ -66,7 +44,7 @@ export function About() {
 
       <div className="mt-5 flex flex-wrap items-center gap-2">
         <Button
-          onClick={handleCheckForUpdates}
+          onClick={checkNow}
           disabled={isChecking}
           variant="outline"
           size="sm"
@@ -78,9 +56,6 @@ export function About() {
           )}
           {isChecking ? 'Checking…' : 'Check for updates'}
         </Button>
-        {updateInfo?.available && (
-          <span className="text-sm text-brand">v{updateInfo.version} available</span>
-        )}
       </div>
 
       {/* Diagnostics live here because this is the tab someone opens to file a
@@ -105,12 +80,6 @@ export function About() {
         </button>{' '}
         by Zackriya Solutions.
       </p>
-
-      <UpdateDialog
-        open={showUpdateDialog}
-        onOpenChange={setShowUpdateDialog}
-        updateInfo={updateInfo}
-      />
     </div>
   );
 }

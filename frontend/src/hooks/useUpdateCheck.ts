@@ -1,65 +1,67 @@
-import { useEffect, useState } from 'react';
-import { updateService, UpdateInfo } from '@/services/updateService';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Update } from '@tauri-apps/plugin-updater';
+import { toast } from 'sonner';
+import { checkForUpdates } from '@/services/updateService';
 import { showUpdateNotification } from '@/components/UpdateNotification';
 
-interface UseUpdateCheckOptions {
-  checkOnMount?: boolean;
-  showNotification?: boolean;
-  onUpdateAvailable?: (info: UpdateInfo) => void;
-}
+const CHECK_TOAST = 'update-check';
 
-export function useUpdateCheck(options: UseUpdateCheckOptions = {}) {
-  const {
-    checkOnMount = true,
-    showNotification = true,
-    onUpdateAvailable,
-  } = options;
-
-  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+export function useUpdateCheck() {
+  const [update, setUpdate] = useState<Update | null>(null);
+  const [open, setOpen] = useState(false);
   const [isChecking, setIsChecking] = useState(false);
+  const manual = useRef(false);
 
-  const checkForUpdates = async (force = false) => {
-    // Skip if checked recently (unless forced)
-    if (!force && updateService.wasCheckedRecently()) {
-      return;
-    }
-
+  const checkNow = useCallback(async () => {
+    if (open || isChecking) return;
+    manual.current = true;
     setIsChecking(true);
+    toast.dismiss('update-available');
+    toast.loading('Checking for updates…', { id: CHECK_TOAST });
     try {
-      const info = await updateService.checkForUpdates(force);
-      setUpdateInfo(info);
-
-      if (info.available) {
-        if (onUpdateAvailable) {
-          onUpdateAvailable(info);
-        } else if (showNotification) {
-          showUpdateNotification(info, () => {
-            // This will be handled by the component that uses this hook
-          });
-        }
+      const result = await checkForUpdates();
+      setUpdate(result);
+      if (result) {
+        toast.dismiss(CHECK_TOAST);
+        setOpen(true);
+      } else {
+        toast.success('You are on the latest version', { id: CHECK_TOAST });
       }
     } catch (error) {
-      console.error('Failed to check for updates:', error);
-      // Silently fail on startup checks to avoid disrupting user experience
+      toast.error('Could not check for updates', {
+        id: CHECK_TOAST,
+        description: error instanceof Error ? error.message : String(error),
+      });
     } finally {
       setIsChecking(false);
     }
-  };
+  }, [open, isChecking]);
 
   useEffect(() => {
-    if (checkOnMount) {
-      // Delay the check slightly to avoid blocking app startup
-      const timer = setTimeout(() => {
-        checkForUpdates(false);
-      }, 2000); // Check 2 seconds after mount
+    const timer = setTimeout(async () => {
+      if (manual.current) return;
+      try {
+        const result = await checkForUpdates();
+        // A manual check takes over feedback if it joined this request.
+        if (result && !manual.current) {
+          setUpdate(result);
+          showUpdateNotification(result, () => setOpen(true));
+        }
+      } catch (error) {
+        console.error('Startup update check failed:', error);
+      }
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, []);
 
-      return () => clearTimeout(timer);
-    }
-  }, [checkOnMount]);
+  useEffect(() => () => {
+    if (update) void update.close().catch(console.error);
+  }, [update]);
 
-  return {
-    updateInfo,
-    isChecking,
-    checkForUpdates,
-  };
+  useEffect(() => {
+    window.addEventListener('check-updates-from-tray', checkNow);
+    return () => window.removeEventListener('check-updates-from-tray', checkNow);
+  }, [checkNow]);
+
+  return { update, open, setOpen, isChecking, checkNow };
 }

@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Download, X, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
+import React, { useState } from 'react';
+import { Download, AlertCircle, Loader2 } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -9,74 +9,27 @@ import {
   DialogTitle,
 } from './ui/dialog';
 import { Button } from './ui/button';
-import { updateService, UpdateInfo, UpdateProgress } from '@/services/updateService';
-import { check, Update } from '@tauri-apps/plugin-updater';
+import type { Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { toast } from 'sonner';
 
-interface UpdateDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  updateInfo: UpdateInfo | null;
+interface UpdateProgress {
+  downloaded: number;
+  total: number;
+  percentage: number;
 }
 
-export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogProps) {
+interface UpdateDialogProps {
+  onOpenChange: (open: boolean) => void;
+  updateInfo: Update;
+}
+
+export function UpdateDialog({ onOpenChange, updateInfo }: UpdateDialogProps) {
   const [isDownloading, setIsDownloading] = useState(false);
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [update, setUpdate] = useState<Update | null>(null);
-
-  useEffect(() => {
-    if (open && updateInfo?.available) {
-      // Reset state when dialog opens
-      setIsDownloading(false);
-      setProgress(null);
-      setError(null);
-
-      // Get the update object when dialog opens
-      check().then((updateResult) => {
-        if (updateResult?.available) {
-          setUpdate(updateResult);
-        } else {
-          setError('Update no longer available');
-        }
-      }).catch((err) => {
-        console.error('Failed to get update object:', err);
-        setError('Failed to prepare update:' + (err.message || 'Unknown error'));
-      });
-    } else {
-      // Reset state when dialog closes
-      setIsDownloading(false);
-      setProgress(null);
-      setError(null);
-      setUpdate(null);
-    }
-  }, [open, updateInfo]);
 
   const handleDownloadAndInstall = async () => {
-    // Get update object if not already available
-    let updateToUse: Update | null = update;
-    if (!updateToUse) {
-      try {
-        const updateResult = await check();
-        if (updateResult?.available) {
-          updateToUse = updateResult;
-          setUpdate(updateResult);
-        } else {
-          setError('Update not available');
-          return;
-        }
-      } catch (err: any) {
-        setError('Failed to get update:' + (err.message || 'Unknown error'));
-        return;
-      }
-    }
-
-    // At this point, updateToUse is guaranteed to be non-null
-    if (!updateToUse) {
-      return; // This should never happen, but TypeScript needs this check
-    }
-
     setIsDownloading(true);
     setError(null);
     setProgress({ downloaded: 0, total: 0, percentage: 0 });
@@ -86,7 +39,7 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
       let contentLength = 0;
 
       // Use the official Tauri updater API with progress callbacks
-      await updateToUse.downloadAndInstall((event) => {
+      await updateInfo.downloadAndInstall((event) => {
         switch (event.event) {
           case 'Started':
             contentLength = event.data.contentLength || 0;
@@ -120,24 +73,17 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
             });
             break;
         }
+      }, { timeout: 10 * 60_000 });
+      toast.success('Update installed. Restarting…');
+      await relaunch().catch((error) => {
+        console.error('Relaunch failed:', error);
+        toast.error('Update installed. Please restart the app manually.');
+        onOpenChange(false);
       });
-
-      console.log('[UpdateDialog] Update installed successfully');
-      toast.success('Update installed successfully. The app will restart...');
-
-      // Mark download as complete before closing
-      setIsDownloading(false);
-
-      // Close dialog before relaunch
-      handleOpenChange(false);
-
-      // Relaunch the app
-      await relaunch();
-    } catch (err: any) {
+    } catch (err) {
       console.error('Update failed:', err);
-      setError(err.message || 'Failed to download or install update');
+      setError(err instanceof Error ? err.message : String(err));
       setIsDownloading(false);
-      toast.error('Update failed:' + (err.message || 'Unknown error'));
     }
   };
 
@@ -174,12 +120,8 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
     }
   };
 
-  if (!updateInfo?.available) {
-    return null;
-  }
-
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open onOpenChange={handleOpenChange}>
       <DialogContent
         className="sm:max-w-[500px]"
         onEscapeKeyDown={handleEscapeKeyDown}
