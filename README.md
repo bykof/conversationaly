@@ -3,12 +3,9 @@
     <a href="https://github.com/bykof/conversationaly/stargazers"><img alt="GitHub Repo stars" src="https://img.shields.io/github/stars/bykof/conversationaly?style=flat"></a>
     <a href="LICENSE.md"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License"></a>
     <img src="https://img.shields.io/badge/Supported_OS-macOS,_Windows,_Linux-white" alt="Supported OS">
-    <h3>Privacy-First AI Meeting Assistant</h3>
-    <p align="center">
-
-Records your meetings, transcribes them live, and writes the summary — on your machine, with no account and no cloud round-trip unless you deliberately configure one.
-
-</p>
+    <h3>Live transcripts and meeting notes on your own computer</h3>
+    <p>Get a reminder when a call starts, follow the transcript live, and turn the conversation into notes that fit your team’s format. Free on macOS, Windows, and Linux. No account required.</p>
+    <p><a href="https://github.com/bykof/conversationaly/releases/latest"><strong>Download Conversationaly</strong></a> · <a href="#why-choose-conversationaly-over-meetily">Compare with Meetily</a> · <a href="#installation">Installation guide</a></p>
 
 <img src="docs/imgs/live-recording.gif" alt="Conversationaly opening, a recording starting, and the first spoken words being transcribed live" width="100%">
 
@@ -17,7 +14,8 @@ Records your meetings, transcribes them live, and writes the summary — on your
 <details>
 <summary>Table of Contents</summary>
 
-- [Introduction](#introduction)
+- [Why choose Conversationaly over Meetily?](#why-choose-conversationaly-over-meetily)
+- [Screenshot highlights](#screenshot-highlights)
 - [Features](#features)
 - [Installation](#installation)
 - [How It Works](#how-it-works)
@@ -29,15 +27,41 @@ Records your meetings, transcribes them live, and writes the summary — on your
 
 </details>
 
-## Introduction
+## Why choose Conversationaly over Meetily?
 
-Conversationaly is a desktop app (macOS, Windows, Linux) that captures your microphone and system audio, transcribes the meeting as it happens, and generates a summary. Transcription models and the summary LLM both run locally by default — nothing is sent anywhere. Cloud providers are available if you want them, but they are opt-in, per-feature.
+Conversationaly is an MIT-licensed fork of [Meetily](https://github.com/Zackriya-Solutions/meetily). Both apps can transcribe and summarize meetings locally. Choose Conversationaly if you want **custom summary templates, recording reminders, and a wider choice of local speech models** in one free edition. There’s no paid tier or license key.
 
-It is a fork of [Meetily](https://github.com/Zackriya-Solutions/meeting-minutes), rebuilt around [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) and a bundled llama.cpp sidecar. It is fully free — there is no paid tier, no license key, no telemetry.
+| What you need | Conversationaly | Meetily Community Edition |
+| --- | --- | --- |
+| A reminder to hit record | A prompt lets you start recording or dismiss it | Meetily lists automatic meeting detection under Pro |
+| Notes in your team’s format | Create, duplicate, and edit templates for free | Meetily lists custom templates under Pro |
+| Local transcription | 87 model variants across Whisper, Parakeet, Nemotron, GigaAM, Canary, Qwen3-ASR, and other families via [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) | Meetily documents Whisper and Parakeet |
+
+See Meetily’s [Community features](https://github.com/Zackriya-Solutions/meetily#key-features-in-action) and [Pro offering](https://github.com/Zackriya-Solutions/meetily#meetily-pro) for its current lineup.
+
+## Screenshot highlights
+
+### Catch the start of a call
+
+<img src="docs/imgs/recording-reminder.png" alt="Teams is using your microphone. Conversationaly is not recording. Choose Not now or Start recording." width="360">
+
+On macOS, the reminder can appear when your microphone becomes active, even if Teams has been open all day. On Windows and Linux, it watches for Teams, Zoom, or Webex to launch. Recording starts only when you choose **Start recording**.
+
+### Put names to the conversation
+
+![Label speakers setting with a switch for automatic labeling after recording](docs/imgs/speaker-labels.png)
+
+Turn on **Settings → Transcription → Label speakers** or use **Speakers** on a saved meeting. The local model separates up to four voices. Rename the numbered speakers once you know who’s who.
+
+### Give every meeting its own format
+
+In **Settings → Summary → Summary Templates**, duplicate a template and tell the model what belongs in each section. For a weekly sync, ask for a one-paragraph recap followed by a checklist of tasks, owners, and due dates.
+
+![Summary template editor with a paragraph for the summary and a list for key decisions](docs/imgs/summary-template.png)
 
 ## Features
 
-- **Local transcription** — 87 models (Whisper, Parakeet, Nemotron, Canary, Voxtral, Qwen3-ASR, SenseVoice, Moonshine, GigaAM, …), downloaded on demand. The picker recommends GigaAM Multilingual v2 Q8 for sentence-by-sentence transcription in 21 languages and Nemotron 3.5 Q8 for streaming across 32 locales. Parakeet TDT v3 Q8 remains the first-run default.
+- **Local transcription** — compare download size, estimated speed, and word error rate in the model picker. Try Nemotron 3.5 Q8 for streaming or GigaAM Multilingual v2 Q8 for sentence-by-sentence transcription.
 - **Live transcript** — streaming-native models transcribe continuously as you speak; batch-only models are segmented by voice activity and still work live.
 - **Built-in AI, no Ollama required** — a bundled `llama-helper` sidecar runs Gemma 4 locally for summaries, and can also transcribe directly as an audio LLM.
 - **Bring your own LLM** — summaries via Built-in AI, Ollama, Claude, Groq, OpenRouter, OpenAI, or any OpenAI-compatible endpoint.
@@ -109,7 +133,7 @@ On first launch, onboarding downloads one transcription model and one Gemma 4 ti
 
 ![A finished meeting: the transcript on the left, the generated summary on the right](docs/imgs/meeting_transcription_summary.png)
 
-Everything above is a local process. Cloud STT and cloud summary providers are the only paths that leave your machine, and only when you select one and supply a key.
+With local models, your audio and transcripts stay on your machine. Cloud transcription and cloud summaries are separate opt-ins.
 
 ## System Architecture
 
@@ -147,10 +171,9 @@ MIT — see [LICENSE.md](LICENSE.md).
 
 ## Acknowledgments
 
-- Conversationaly is a fork of [Meetily](https://github.com/Zackriya-Solutions/meeting-minutes) by Zackriya Solutions, which it builds on under the MIT license.
+- Conversationaly is a fork of [Meetily](https://github.com/Zackriya-Solutions/meetily) by Zackriya Solutions, which it builds on under the MIT license.
 - Transcription runs on [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp), built on [ggml](https://github.com/ggerganov/ggml) / [whisper.cpp](https://github.com/ggerganov/whisper.cpp).
 - Local LLM inference uses [llama.cpp](https://github.com/ggerganov/llama.cpp) via [llama-cpp-2](https://crates.io/crates/llama-cpp-2).
 - We borrowed some code from [Screenpipe](https://github.com/mediar-ai/screenpipe) and [transcribe-rs](https://crates.io/crates/transcribe-rs).
 - Import & Enhance was contributed by [Jeremi Joslin](https://github.com/jeremi), improved by [Vishnu P S](https://github.com/p-s-vishnu) and [Mohammed Safvan](https://github.com/mohammedsafvan).
 - Thanks to **NVIDIA** for the **Parakeet** and **Nemotron** speech models, and to the teams behind the other model families in the catalog.
-</content>
