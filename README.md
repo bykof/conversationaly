@@ -43,7 +43,7 @@ See Meetily’s [Community features](https://github.com/Zackriya-Solutions/meeti
 
 ### Catch the start of a call
 
-<img src="docs/imgs/recording-reminder.png" alt="Teams is using your microphone. Conversationaly is not recording. Choose Not now or Start recording." width="394">
+<img src="docs/imgs/recording-reminder.png" alt="Teams is using your microphone. Conversationaly is not recording. Choose Not now or Start recording." width="360">
 
 On macOS, the reminder can appear when your microphone becomes active, even if Teams has been open all day. On Windows and Linux, it watches for Teams, Zoom, or Webex to launch. Recording starts only when you choose **Start recording**.
 
