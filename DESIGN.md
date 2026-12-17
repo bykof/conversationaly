@@ -96,7 +96,7 @@ together — not a pairing of two similar sans.
 - **Plex Serif** (`--font-serif`) — generated summary body and large meeting
   titles only. The review surface is a document and should read like one.
 - **Plex Mono** (`--font-mono`) — timestamps, durations, model IDs, device names,
-  confidence values, file paths, version. Anything that is a *machine fact*.
+  file paths, version. Anything that is a *machine fact*.
   This is principle 3 made visible: the local machinery is set in a typeface
   that says "readout".
 

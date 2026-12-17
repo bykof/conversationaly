@@ -68,13 +68,9 @@ pub struct ModelInfo {
     pub diarizes: bool,
 }
 
-/// A batch transcription result. `confidence` is the mean per-token probability
-/// transcribe.cpp reports; every supported family provides it, so unlike the old
-/// Parakeet path it is never absent.
 #[derive(Debug, Clone)]
 pub struct BatchResult {
     pub text: String,
-    pub confidence: f32,
     pub turns: Vec<SpeakerTurn>,
 }
 
@@ -323,7 +319,6 @@ impl TranscribeEngine {
             .map_err(|e| anyhow!("Transcription failed: {}", e))?;
 
         Ok(BatchResult {
-            confidence: mean_token_confidence(&transcript),
             text: transcript.text.trim().to_string(),
             turns: speaker_turns(&transcript),
         })
@@ -607,9 +602,6 @@ fn primary_subtag(code: &str) -> &str {
     code.split('-').next().unwrap_or(code)
 }
 
-/// Mean per-token probability. transcribe.cpp reports `p` on every token, so
-/// this replaces the old provider-specific confidence handling (Whisper had a
-/// score, Parakeet had none).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpeakerTurn {
     pub text: String,
@@ -644,15 +636,6 @@ pub fn speaker_turns(transcript: &Transcript) -> Vec<SpeakerTurn> {
         }
     }
     turns
-}
-
-pub fn mean_token_confidence(transcript: &Transcript) -> f32 {
-    if transcript.tokens.is_empty() {
-        // No tokens means no text; callers treat empty output as "nothing said"
-        // rather than "low confidence", so don't report a misleading 0.0.
-        return 1.0;
-    }
-    transcript.tokens.iter().map(|t| t.p).sum::<f32>() / transcript.tokens.len() as f32
 }
 
 /// Unwrap a `Session::run` outcome, keeping the text of a truncated decode.

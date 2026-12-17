@@ -17,7 +17,6 @@ pub struct PostProcessRequest {
 pub struct PostProcessResponse {
     pub sequence_id: u32,
     pub processed_text: String,
-    pub confidence: f32,
     pub is_partial: bool,
     pub timestamp: String,
     pub processing_time_ms: u64,
@@ -49,7 +48,6 @@ impl PostProcessor {
                         let response = PostProcessResponse {
                             sequence_id: request.sequence_id,
                             processed_text,
-                            confidence: if request.is_partial { 0.8 } else { 0.95 }, // Processed text has higher confidence
                             is_partial: request.is_partial,
                             timestamp: request.timestamp,
                             processing_time_ms: processing_time,
@@ -70,7 +68,6 @@ impl PostProcessor {
                         let response = PostProcessResponse {
                             sequence_id: request.sequence_id,
                             processed_text: request.raw_text.clone(),
-                            confidence: 0.5, // Lower confidence for failed processing
                             is_partial: request.is_partial,
                             timestamp: request.timestamp,
                             processing_time_ms: start_time.elapsed().as_millis() as u64,

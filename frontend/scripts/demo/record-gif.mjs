@@ -347,7 +347,6 @@ async function record(opts) {
           sequence_id: sequenceId,
           chunk_start_time: audioTime,
           is_partial: false,
-          confidence: segment.confidence,
           audio_start_time: audioTime,
           audio_end_time: audioTime + duration,
           duration,

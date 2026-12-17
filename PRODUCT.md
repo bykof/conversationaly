@@ -85,8 +85,8 @@ running, and reads like a well-set page afterwards.
 
 - **WCAG 2.2 AA minimum**, both themes. Body text ≥ 4.5:1; the secondary/muted
   text ramp is tuned to ≥ 5:1, not the usual light-gray default.
-- **Never color alone.** Recording state, confidence level, and connection
-  status each carry a shape, icon, or text label in addition to color — the
+- **Never color alone.** Recording state and connection status each
+  carry a shape, icon, or text label in addition to color — the
   live indicator is a filled dot *plus* the word, not a red dot alone.
 - Visible `:focus-visible` ring on every interactive element, with a contrast
   offset that survives both themes.

@@ -25,13 +25,6 @@ pub struct TranscriptChunk {
     /// Seconds from the start of the recording.
     pub audio_start: f64,
     pub audio_end: f64,
-    /// Mean per-token probability, when the decoder reports one.
-    ///
-    /// `None` is not "zero confidence" — it means this decoder has nothing to
-    /// report, which is the honest answer for a chat completion, since it
-    /// carries no token probabilities. The UI omits the badge rather than
-    /// painting a made-up number on real text.
-    pub confidence: Option<f32>,
     pub speaker: Option<String>,
 }
 

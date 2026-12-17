@@ -6,6 +6,7 @@ use crate::database::repositories::transcript::TranscriptsRepository;
 use crate::audio::decoder::{decode_audio_file, decode_audio_file_with_progress};
 use crate::audio::vad::{get_speech_chunks_with_progress, FILE_REDEMPTION_MS};
 use crate::state::AppState;
+use crate::transcribe_engine::BatchResult;
 use anyhow::{anyhow, Result};
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
@@ -510,7 +511,6 @@ async fn run_import<R: Runtime>(
 
     // Process each speech segment
     let mut all_transcripts: Vec<(String, f64, f64, Option<String>)> = Vec::new();
-    let mut total_confidence = 0.0f32;
 
     for (i, segment) in speech_segments.into_iter().enumerate() {
         if IMPORT_CANCELLED.load(Ordering::SeqCst) {
@@ -543,19 +543,18 @@ async fn run_import<R: Runtime>(
         }
 
         // Transcribe
-        let result = engine
+        let BatchResult { text, turns } = engine
             .as_ref()
             .expect("engine is initialized whenever there are segments")
             .transcribe_batch(segment.samples, language.clone())
             .await
             .map_err(|e| anyhow!("Transcription failed on segment {}: {}", i, e))?;
-        let (text, conf, turns) = (result.text, result.confidence, result.turns);
 
         let trimmed = text.trim();
         if !trimmed.is_empty() {
             debug!(
-                "Segment {}/{}: {:.1}s, conf={:.2}, text='{}'",
-                i + 1, total_segments, segment_duration_sec, conf,
+                "Segment {}/{}: {:.1}s, text='{}'",
+                i + 1, total_segments, segment_duration_sec,
                 if trimmed.len() > 80 { let mut end = 80; while !trimmed.is_char_boundary(end) { end -= 1; } &trimmed[..end] } else { trimmed }
             );
             if turns.is_empty() {
@@ -575,22 +574,14 @@ async fn run_import<R: Runtime>(
                     ));
                 }
             }
-            total_confidence += conf;
         } else {
             debug!("Segment {}/{}: {:.1}s — empty transcription", i + 1, total_segments, segment_duration_sec);
         }
     }
 
-    let transcribed_count = all_transcripts.len();
-    let avg_confidence = if transcribed_count > 0 {
-        total_confidence / transcribed_count as f32
-    } else {
-        0.0
-    };
-
     info!(
-        "Transcription complete: {} segments transcribed out of {}, avg confidence: {:.2}",
-        transcribed_count, total_segments, avg_confidence
+        "Transcription complete: {} segments transcribed out of {}",
+        all_transcripts.len(), total_segments
     );
 
     // Check for cancellation

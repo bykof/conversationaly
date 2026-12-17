@@ -156,15 +156,6 @@ impl CommittedCursor {
             text,
             audio_start,
             audio_end: audio_end_secs,
-            // No confidence on this path, deliberately. The only way to get one
-            // is `Stream::snapshot()`, which materialises the ENTIRE session —
-            // every segment, word and token as an owned String — to average it
-            // and throw it away. Doing that per commit, on this thread, over a
-            // transcript that grows all meeting, is why the live transcript
-            // used to fall further behind the longer a meeting ran. What it
-            // bought was a running mean over the whole session, so every line
-            // carried the same number anyway.
-            confidence: None,
             speaker: None,
         })
     }

@@ -105,7 +105,6 @@ pub(crate) mod tests {
                 text: format!("chunk {}", self.fed),
                 audio_start: 0.0,
                 audio_end: 1.0,
-                confidence: None,
                 speaker: None,
             });
             Ok(())
@@ -117,7 +116,6 @@ pub(crate) mod tests {
                 text: "tail".to_string(),
                 audio_start: 1.0,
                 audio_end: 2.0,
-                confidence: None,
                 speaker: None,
             });
             Ok(())

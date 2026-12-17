@@ -52,8 +52,6 @@ export function SettingsModals({
     setSelectedLanguage,
     transcriptModelConfig,
     setTranscriptModelConfig,
-    showConfidenceIndicator,
-    toggleConfidenceIndicator,
   } = useConfig();
 
   const { isRecording } = useRecordingState();
@@ -270,24 +268,7 @@ export function SettingsModals({
           </div>
 
           {/* Fixed Footer */}
-          <div className="p-6 pt-4 border-t border-line flex items-center justify-between">
-            {/* Confidence Indicator Toggle */}
-            <div className="flex items-center gap-3">
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={showConfidenceIndicator}
-                  onChange={(e) => toggleConfidenceIndicator(e.target.checked)}
-                  className="sr-only peer"
-                />
-                <div className="w-11 h-6 bg-ink/10 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-ring rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-line after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-elevated after:border-line after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand"></div>
-              </label>
-              <div>
-                <p className="text-sm font-medium text-ink">Show Confidence Indicators</p>
-                <p className="text-xs text-ink-muted">Display colored dots showing transcription confidence quality</p>
-              </div>
-            </div>
-
+          <div className="p-6 pt-4 border-t border-line flex justify-end">
             <button
               onClick={() => onClose('modelSelector')}
               className="px-4 py-2 text-sm font-medium text-ink bg-sunken rounded-md hover:bg-ink/10 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-line"

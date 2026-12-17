@@ -30,11 +30,6 @@ pub struct TranscriptUpdate {
     pub sequence_id: u64,
     pub chunk_start_time: f64, // Legacy field, kept for compatibility
     pub is_partial: bool,
-    /// Omitted entirely when the decoder reports none, so the UI's confidence
-    /// badge does not render. A synthetic 1.0 would paint a green
-    /// high-confidence badge on text that nothing actually scored.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub confidence: Option<f32>,
     pub audio_start_time: f64, // Seconds from recording start
     pub audio_end_time: f64,   // Seconds from recording start
     pub duration: f64,         // Segment duration in seconds
@@ -103,7 +98,6 @@ impl<R: Runtime> TranscriptSink for TauriSink<R> {
             chunk_start_time: chunk.audio_start,
             // Both decode paths only emit text the model considers final.
             is_partial: false,
-            confidence: chunk.confidence,
             audio_start_time: chunk.audio_start,
             audio_end_time: chunk.audio_end,
             duration: chunk.duration(),

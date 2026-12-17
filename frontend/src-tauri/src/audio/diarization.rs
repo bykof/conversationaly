@@ -207,8 +207,7 @@ fn row_span(row: &Row) -> Option<(f64, f64)> {
 ///
 /// A row that nothing overlaps returns `None` and stays unlabelled. Snapping it
 /// to the nearest speaker would read exactly like a real attribution while
-/// being a guess, and the transcript already refuses to invent a confidence
-/// number for the same reason.
+/// being a guess.
 fn dominant_speaker(turns: &[SpeakerSegment], start_s: f64, end_s: f64) -> Option<i32> {
     if !(end_s > start_s) {
         return None;

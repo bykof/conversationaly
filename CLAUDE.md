@@ -94,7 +94,7 @@ Raw Audio (Mic + System)
 1. **Streaming** — for streaming-native models. One `transcribe_cpp::Stream` stays open for the whole meeting. Its text splits into `committed` (append-only, never rewritten -> persisted as transcript rows via `transcript-update`) and `tentative` (volatile -> emitted as `transcript-partial`, never saved).
 2. **VAD + batch** — speech is segmented and each segment decoded whole. No `transcript-partial` events, and its latency floor is the segment length (`LIVE_MAX_SEGMENT_SAMPLES`, 8s). Two decoders share the loop, behind `enum Decoder`, since segmentation and backlog policy are identical:
    - `Decoder::Local` — `Session::run()` for batch-only catalog families (whisper, canary, qwen3-asr, ...).
-   - `Decoder::AudioLlm` — one llama-helper sidecar request per segment for audio-capable LLMs (Gemma 4 E2B/E4B), selected by `transcript_settings.provider = 'builtin-ai'`. Reports no confidence: a chat completion has no token probabilities.
+   - `Decoder::AudioLlm` — one llama-helper sidecar request per segment for audio-capable LLMs (Gemma 4 E2B/E4B), selected by `transcript_settings.provider = 'builtin-ai'`.
 
 Between 1 and 2, `Capabilities::supports_streaming` on the loaded model decides — read from GGUF metadata, so it cannot drift from what the model can do. The catalog's `streaming` field is display-only (it labels rows before download). The provider is checked first, because an audio LLM has no transcribe.cpp session at all.
 

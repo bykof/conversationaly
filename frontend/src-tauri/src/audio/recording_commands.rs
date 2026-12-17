@@ -446,7 +446,6 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
                     audio_end_time: update.audio_end_time,
                     duration: update.duration,
                     display_time: update.timestamp.clone(), // Use wall-clock timestamp for display
-                    confidence: update.confidence.unwrap_or(1.0),
                     sequence_id: update.sequence_id,
                     speaker: update.speaker.clone(),
                 };
@@ -641,7 +640,6 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
                     audio_end_time: update.audio_end_time,
                     duration: update.duration,
                     display_time: update.timestamp.clone(), // Use wall-clock timestamp for display
-                    confidence: update.confidence.unwrap_or(1.0),
                     sequence_id: update.sequence_id,
                     speaker: update.speaker.clone(),
                 };

@@ -19,7 +19,7 @@
 
 use crate::audio::transcription::ports::{Transcriber, TranscriptChunk, TranscriptSink};
 use crate::audio::vad::{ContinuousVadProcessor, SpeechSegment, LIVE_REDEMPTION_MS};
-use crate::transcribe_engine::{keep_partial_on_truncation, mean_token_confidence, speaker_turns};
+use crate::transcribe_engine::{keep_partial_on_truncation, speaker_turns, SpeakerTurn};
 use anyhow::Result;
 use log::warn;
 use std::collections::VecDeque;
@@ -48,70 +48,38 @@ pub enum Decoder {
     },
 }
 
-pub struct DecodedTurn {
-    pub text: String,
-    pub speaker_id: i32,
-    pub start_ms: f64,
-    pub end_ms: f64,
-    pub confidence: Option<f32>,
-}
-
 impl Decoder {
-    fn decode(&mut self, samples: &[f32]) -> Result<Vec<DecodedTurn>> {
-        match self {
+    fn decode(&mut self, samples: &[f32]) -> Result<Vec<SpeakerTurn>> {
+        let text = match self {
             Decoder::Local { session, run_options } => {
                 let transcript = keep_partial_on_truncation(session.run(samples, run_options))?;
-                let confidence = Some(mean_token_confidence(&transcript));
-
                 let turns = speaker_turns(&transcript);
                 if !turns.is_empty() {
-                    return Ok(turns
-                        .into_iter()
-                        .map(|t| DecodedTurn {
-                            text: t.text,
-                            speaker_id: t.speaker_id,
-                            start_ms: t.start_ms,
-                            end_ms: t.end_ms,
-                            confidence,
-                        })
-                        .collect());
+                    return Ok(turns);
                 }
-
-                let text = transcript.text.trim().to_string();
-                if text.is_empty() {
-                    return Ok(vec![]);
-                }
-                Ok(vec![DecodedTurn {
-                    text,
-                    speaker_id: 0,
-                    start_ms: 0.0,
-                    end_ms: 0.0,
-                    confidence,
-                }])
+                transcript.text.trim().to_string()
             }
             Decoder::AudioLlm { handle, app_data_dir, model } => {
                 // The sidecar call is async and this adapter is driven from a
                 // blocking thread, which is exactly where block_on is legal.
-                let text = handle.block_on(
+                handle.block_on(
                     crate::summary::summary_engine::client::transcribe_with_builtin(
                         app_data_dir,
                         model,
                         samples,
                     ),
-                )?;
-                if text.is_empty() {
-                    return Ok(vec![]);
-                }
-                // A chat completion carries no token probabilities.
-                Ok(vec![DecodedTurn {
-                    text,
-                    speaker_id: 0,
-                    start_ms: 0.0,
-                    end_ms: 0.0,
-                    confidence: None,
-                }])
+                )?
             }
+        };
+        if text.is_empty() {
+            return Ok(vec![]);
         }
+        Ok(vec![SpeakerTurn {
+            text,
+            speaker_id: 0,
+            start_ms: 0.0,
+            end_ms: 0.0,
+        }])
     }
 }
 
@@ -246,7 +214,6 @@ impl SegmentedTranscriber {
                             text: turn.text,
                             audio_start: start,
                             audio_end: end,
-                            confidence: turn.confidence,
                             speaker: speaker.flatten(),
                         });
                     }

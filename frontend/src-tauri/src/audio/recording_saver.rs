@@ -20,7 +20,6 @@ pub struct TranscriptSegment {
     pub audio_end_time: f64,   // Seconds from recording start
     pub duration: f64,          // Segment duration in seconds
     pub display_time: String,   // Formatted time for display like "[02:15]"
-    pub confidence: f32,
     pub sequence_id: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speaker: Option<String>,
@@ -165,7 +164,6 @@ impl RecordingSaver {
             audio_end_time: 0.0,
             duration: 0.0,
             display_time: "[00:00]".to_string(),
-            confidence: 1.0,
             sequence_id: 0,
             speaker: None,
         };
@@ -507,6 +505,17 @@ impl Default for RecordingSaver {
 mod tests {
     use super::*;
     use crate::audio::recording_state::DeviceType;
+
+    #[test]
+    fn transcript_history_ignores_legacy_scores() {
+        let saver = RecordingSaver::new();
+        saver.add_transcript_chunk("example".into());
+        let mut json = serde_json::to_value(&saver.get_transcript_segments()[0]).unwrap();
+        assert!(json.get("confidence").is_none());
+        json["confidence"] = serde_json::json!(0.0);
+        let restored: TranscriptSegment = serde_json::from_value(json).unwrap();
+        assert_eq!(restored.text, "example");
+    }
 
     #[tokio::test]
     async fn transcript_only_stop_flushes_the_last_update_and_completes_metadata() {

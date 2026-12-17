@@ -63,7 +63,6 @@ export function TranscriptPanel({
       timestamp: t.audio_start_time ?? 0,
       endTime: t.audio_end_time,
       text: t.text,
-      confidence: t.confidence,
       speaker: t.speaker,
     }));
   }, [transcripts, usePagination, segments]);
@@ -103,7 +102,6 @@ export function TranscriptPanel({
           isPaused={false}
           isProcessing={false}
           isStopping={false}
-          showConfidence={true}
           disableAutoScroll={disableAutoScroll}
           hasMore={hasMore}
           isLoadingMore={isLoadingMore}

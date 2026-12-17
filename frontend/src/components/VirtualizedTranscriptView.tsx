@@ -3,7 +3,6 @@
 import { useRef, useReducer, startTransition, useEffect, useState, memo } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useAutoScroll } from "@/hooks/useAutoScroll";
-import { ConfidenceIndicator } from "./ConfidenceIndicator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { RecordingStatusBar } from "./RecordingStatusBar";
 import { useRecordingState } from "@/contexts/RecordingStateContext";
@@ -25,8 +24,6 @@ export interface VirtualizedTranscriptViewProps {
     isStopping?: boolean;
     /** Uncommitted live text from a streaming model; shown dimmed below the segments */
     partialText?: string;
-    /** Show confidence indicators */
-    showConfidence?: boolean;
     /** Completely disable auto-scroll behavior (for meeting details page) */
     disableAutoScroll?: boolean;
     speakerNames?: SpeakerNames;
@@ -121,8 +118,6 @@ const TranscriptSegment = memo(function TranscriptSegment({
     id,
     timestamp,
     text,
-    confidence,
-    showConfidence,
     speaker,
     speakerNames,
     onRenameSpeaker,
@@ -130,8 +125,6 @@ const TranscriptSegment = memo(function TranscriptSegment({
     id: string;
     timestamp: number;
     text: string;
-    confidence?: number;
-    showConfidence: boolean;
     speaker?: string;
     speakerNames?: SpeakerNames;
     onRenameSpeaker?: (speaker: string, name: string) => void;
@@ -148,16 +141,7 @@ const TranscriptSegment = memo(function TranscriptSegment({
                         {formatRecordingTime(timestamp)}
                     </span>
                 </TooltipTrigger>
-                <TooltipContent side="left">
-                    {confidence !== undefined && showConfidence ? (
-                        <span className="flex items-center gap-1.5">
-                            Decode confidence
-                            <ConfidenceIndicator confidence={confidence} always />
-                        </span>
-                    ) : (
-                        'Position in recording'
-                    )}
-                </TooltipContent>
+                <TooltipContent side="left">Position in recording</TooltipContent>
             </Tooltip>
 
             <p
@@ -174,12 +158,6 @@ const TranscriptSegment = memo(function TranscriptSegment({
                     />
                 )}
                 {displayText}
-                {confidence !== undefined && showConfidence && (
-                    <>
-                        {' '}
-                        <ConfidenceIndicator confidence={confidence} showIndicator />
-                    </>
-                )}
             </p>
         </div>
     );
@@ -192,7 +170,6 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     isProcessing = false,
     isStopping = false,
     partialText = '',
-    showConfidence = true,
     disableAutoScroll = false,
     speakerNames,
     onRenameSpeaker,
@@ -416,8 +393,6 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                         id={segment.id}
                                         timestamp={segment.timestamp}
                                         text={segment.text}
-                                        confidence={segment.confidence}
-                                        showConfidence={showConfidence}
                                         speaker={segment.speaker}
                                         speakerNames={speakerNames}
                                         onRenameSpeaker={onRenameSpeaker}
@@ -457,8 +432,6 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                     id={segment.id}
                                     timestamp={segment.timestamp}
                                     text={segment.text}
-                                    confidence={segment.confidence}
-                                    showConfidence={showConfidence}
                                     speaker={segment.speaker}
                                     speakerNames={speakerNames}
                                     onRenameSpeaker={onRenameSpeaker}
