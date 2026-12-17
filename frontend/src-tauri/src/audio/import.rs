@@ -4,7 +4,7 @@
 use crate::api::TranscriptSegment;
 use crate::database::repositories::transcript::TranscriptsRepository;
 use crate::audio::decoder::{decode_audio_file, decode_audio_file_with_progress};
-use crate::audio::vad::get_speech_chunks_with_progress;
+use crate::audio::vad::{get_speech_chunks_with_progress, FILE_REDEMPTION_MS};
 use crate::state::AppState;
 use anyhow::{anyhow, Result};
 use log::{debug, error, info, warn};
@@ -17,8 +17,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use super::audio_processing::create_meeting_folder;
 use super::common::{
-    create_transcript_segments, markdown_segments, split_segment_at_silence, write_transcript_md,
-    write_transcripts_json, MAX_SEGMENT_SAMPLES,
+    create_transcript_segments, markdown_segments, write_transcript_md, write_transcripts_json,
 };
 use super::constants::AUDIO_EXTENSIONS;
 use super::recording_preferences::get_default_recordings_folder;
@@ -51,12 +50,6 @@ impl Drop for ImportGuard {
         IMPORT_IN_PROGRESS.store(false, Ordering::SeqCst);
     }
 }
-
-/// VAD redemption time in milliseconds - bridges natural pauses in speech
-/// Batch processing needs longer redemption (2000ms) than live pipeline (400ms)
-/// because the entire file is processed at once by VAD, and 400ms fragments
-/// speech at every natural sentence/topic pause (500ms-2s)
-const VAD_REDEMPTION_TIME_MS: u32 = 2000;
 
 /// Maximum file size: 20GB (prevents OOM and excessive processing time)
 const MAX_FILE_SIZE_BYTES: u64 = 20 * 1024 * 1024 * 1024; // 20GB
@@ -411,7 +404,7 @@ async fn run_import<R: Runtime>(
     });
 
     let audio_samples = tokio::task::spawn_blocking(move || {
-        decoded.to_whisper_format_with_progress(Some(resample_progress))
+        decoded.into_whisper_format_with_progress(Some(resample_progress))
     })
     .await
     .map_err(|e| anyhow!("Resample task join error: {}", e))?;
@@ -434,7 +427,7 @@ async fn run_import<R: Runtime>(
     let speech_segments = tokio::task::spawn_blocking(move || {
         get_speech_chunks_with_progress(
             &audio_samples,
-            VAD_REDEMPTION_TIME_MS,
+            FILE_REDEMPTION_MS,
             |vad_progress, segments_found| {
                 let overall_progress = 25 + (vad_progress as f32 * 0.05) as u32;
                 emit_progress(
@@ -455,7 +448,7 @@ async fn run_import<R: Runtime>(
     .map_err(|e| anyhow!("VAD processing failed: {}", e))?;
 
     let total_segments = speech_segments.len();
-    info!("VAD detected {} speech segments (redemption_time={}ms)", total_segments, VAD_REDEMPTION_TIME_MS);
+    info!("VAD detected {} speech segments (redemption_time={}ms)", total_segments, FILE_REDEMPTION_MS);
 
     // Diagnostic: log segment duration distribution
     if !speech_segments.is_empty() {
@@ -515,41 +508,17 @@ async fn run_import<R: Runtime>(
         None
     };
 
-    // Split very long segments at silence boundaries for better transcription quality.
-    // Hard cuts at arbitrary sample positions lose words at boundaries. Instead, scan
-    // for the lowest-energy window near the target split point and cut there.
-
-    let mut processable_segments: Vec<crate::audio::vad::SpeechSegment> = Vec::new();
-    for segment in &speech_segments {
-        if segment.samples.len() > MAX_SEGMENT_SAMPLES {
-            debug!(
-                "Splitting large segment ({:.0}ms, {} samples) at silence boundaries",
-                segment.end_timestamp_ms - segment.start_timestamp_ms,
-                segment.samples.len()
-            );
-
-            let sub_segments = split_segment_at_silence(segment, MAX_SEGMENT_SAMPLES);
-            debug!("Split into {} sub-segments", sub_segments.len());
-            processable_segments.extend(sub_segments);
-        } else {
-            processable_segments.push(segment.clone());
-        }
-    }
-
-    let processable_count = processable_segments.len();
-    info!("Processing {} segments (after splitting)", processable_count);
-
     // Process each speech segment
     let mut all_transcripts: Vec<(String, f64, f64, Option<String>)> = Vec::new();
     let mut total_confidence = 0.0f32;
 
-    for (i, segment) in processable_segments.iter().enumerate() {
+    for (i, segment) in speech_segments.into_iter().enumerate() {
         if IMPORT_CANCELLED.load(Ordering::SeqCst) {
             let _ = std::fs::remove_dir_all(&meeting_folder);
             return Err(anyhow!("Import cancelled"));
         }
 
-        let progress = 30 + ((i as f32 / processable_count.max(1) as f32) * 50.0) as u32;
+        let progress = 30 + ((i as f32 / total_segments as f32) * 50.0) as u32;
         let segment_duration_sec = (segment.end_timestamp_ms - segment.start_timestamp_ms) / 1000.0;
         emit_progress(
             &app,
@@ -558,7 +527,7 @@ async fn run_import<R: Runtime>(
             &format!(
                 "Transcribing segment {} of {} ({:.1}s)...",
                 i + 1,
-                processable_count,
+                total_segments,
                 segment_duration_sec
             ),
         );
@@ -577,7 +546,7 @@ async fn run_import<R: Runtime>(
         let result = engine
             .as_ref()
             .expect("engine is initialized whenever there are segments")
-            .transcribe_batch(segment.samples.clone(), language.clone())
+            .transcribe_batch(segment.samples, language.clone())
             .await
             .map_err(|e| anyhow!("Transcription failed on segment {}: {}", i, e))?;
         let (text, conf, turns) = (result.text, result.confidence, result.turns);
@@ -586,7 +555,7 @@ async fn run_import<R: Runtime>(
         if !trimmed.is_empty() {
             debug!(
                 "Segment {}/{}: {:.1}s, conf={:.2}, text='{}'",
-                i + 1, processable_count, segment_duration_sec, conf,
+                i + 1, total_segments, segment_duration_sec, conf,
                 if trimmed.len() > 80 { let mut end = 80; while !trimmed.is_char_boundary(end) { end -= 1; } &trimmed[..end] } else { trimmed }
             );
             if turns.is_empty() {
@@ -608,7 +577,7 @@ async fn run_import<R: Runtime>(
             }
             total_confidence += conf;
         } else {
-            debug!("Segment {}/{}: {:.1}s — empty transcription", i + 1, processable_count, segment_duration_sec);
+            debug!("Segment {}/{}: {:.1}s — empty transcription", i + 1, total_segments, segment_duration_sec);
         }
     }
 
@@ -621,7 +590,7 @@ async fn run_import<R: Runtime>(
 
     info!(
         "Transcription complete: {} segments transcribed out of {}, avg confidence: {:.2}",
-        transcribed_count, processable_count, avg_confidence
+        transcribed_count, total_segments, avg_confidence
     );
 
     // Check for cancellation
@@ -972,67 +941,6 @@ mod tests {
     }
 
     #[test]
-    fn test_split_segment_at_silence_short_segment() {
-        // Segment shorter than max — returned as-is
-        let segment = crate::audio::vad::SpeechSegment {
-            samples: vec![0.1; 16000], // 1 second
-            start_timestamp_ms: 0.0,
-            end_timestamp_ms: 1000.0,
-            confidence: 0.9,
-        };
-        let result = split_segment_at_silence(&segment, 25 * 16000);
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].samples.len(), 16000);
-    }
-
-    #[test]
-    fn test_split_segment_at_silence_splits_long_segment() {
-        // 60-second segment of low-level noise with a silent gap at ~25s
-        let mut samples = vec![0.01f32; 60 * 16000];
-        // Insert silence at 25 seconds (sample 400000)
-        for i in (25 * 16000)..(25 * 16000 + 3200) {
-            samples[i] = 0.0;
-        }
-        let segment = crate::audio::vad::SpeechSegment {
-            samples,
-            start_timestamp_ms: 0.0,
-            end_timestamp_ms: 60_000.0,
-            confidence: 0.9,
-        };
-
-        let result = split_segment_at_silence(&segment, 25 * 16000);
-        assert!(result.len() >= 2, "Should split into at least 2 segments, got {}", result.len());
-
-        // All sub-segments should have samples
-        for (i, seg) in result.iter().enumerate() {
-            assert!(!seg.samples.is_empty(), "Segment {} is empty", i);
-            assert!(
-                seg.start_timestamp_ms < seg.end_timestamp_ms,
-                "Segment {} has invalid timestamps: {} >= {}",
-                i, seg.start_timestamp_ms, seg.end_timestamp_ms
-            );
-        }
-    }
-
-    #[test]
-    fn test_split_segment_at_silence_no_silence_uses_overlap() {
-        // Continuous speech (constant energy) — should still split with overlap
-        let segment = crate::audio::vad::SpeechSegment {
-            samples: vec![0.5f32; 60 * 16000], // 60 seconds of "speech"
-            start_timestamp_ms: 0.0,
-            end_timestamp_ms: 60_000.0,
-            confidence: 0.9,
-        };
-
-        let result = split_segment_at_silence(&segment, 25 * 16000);
-        assert!(result.len() >= 2);
-
-        // Total samples should exceed input due to overlap
-        let total_samples: usize = result.iter().map(|s| s.samples.len()).sum();
-        assert!(total_samples >= 60 * 16000, "Overlap should not lose samples");
-    }
-
-    #[test]
     fn test_write_transcripts_json() {
         let dir = tempfile::tempdir().unwrap();
         let segments = vec![
@@ -1129,7 +1037,8 @@ mod tests {
 
         // Step 2: Resample to 16kHz mono
         println!("Resampling to 16kHz mono...");
-        let samples = decoded.to_whisper_format();
+        let duration_seconds = decoded.duration_seconds;
+        let samples = decoded.into_whisper_format();
         println!("Resampled: {} samples ({:.2}s at 16kHz)", samples.len(), samples.len() as f64 / 16000.0);
 
         // Step 3: Run VAD with both redemption times and compare
@@ -1162,13 +1071,13 @@ mod tests {
                     "Stats: avg={:.0}ms, min={:.0}ms, max={:.0}ms, total_speech={:.1}s/{:.1}s ({:.0}%)",
                     avg, min, max,
                     total_speech / 1000.0,
-                    decoded.duration_seconds,
-                    (total_speech / 1000.0 / decoded.duration_seconds) * 100.0
+                    duration_seconds,
+                    (total_speech / 1000.0 / duration_seconds) * 100.0
                 );
 
-                // Segments over 25s that would be split
-                let oversized = durations.iter().filter(|d| **d > 25_000.0).count();
-                println!("Segments >25s (would be split): {}", oversized);
+                assert!(segments
+                    .iter()
+                    .all(|s| s.samples.len() <= crate::audio::vad::FILE_MAX_SEGMENT_SAMPLES));
 
                 // Basic sanity checks
                 assert!(total_speech > 0.0, "No speech detected");

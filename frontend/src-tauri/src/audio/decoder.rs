@@ -45,12 +45,15 @@ impl DecodedAudio {
     /// Performs mono conversion, normalization, and resampling. Large files
     /// (>5 min at 48kHz) use chunked sinc resampling to keep memory bounded
     /// while preserving audio quality for downstream VAD and transcription.
-    pub fn to_whisper_format(&self) -> Vec<f32> {
-        self.to_whisper_format_with_progress(None)
+    pub fn into_whisper_format(self) -> Vec<f32> {
+        self.into_whisper_format_with_progress(None)
     }
 
     /// Convert decoded audio to Whisper format with optional progress callback
-    pub fn to_whisper_format_with_progress(&self, progress_callback: Option<ProgressCallback>) -> Vec<f32> {
+    pub fn into_whisper_format_with_progress(
+        self,
+        progress_callback: Option<ProgressCallback>,
+    ) -> Vec<f32> {
         // Step 1: Convert to mono if needed
         let mono_samples = if self.channels > 1 {
             info!(
@@ -58,9 +61,11 @@ impl DecodedAudio {
                 self.channels,
                 self.samples.len()
             );
-            audio_to_mono(&self.samples, self.channels)
+            let mono = audio_to_mono(&self.samples, self.channels);
+            drop(self.samples);
+            mono
         } else {
-            self.samples.clone()
+            self.samples
         };
 
         // Step 1.5: Normalize samples to valid range (-1.0 to 1.0)
@@ -227,35 +232,30 @@ fn chunked_resample_with_progress(
     output
 }
 
-/// Normalize audio samples to the valid range (-1.0 to 1.0)
-/// This handles audio files that may have samples slightly outside the expected range
+/// Correct out-of-range and quiet recordings without changing their relative levels.
 fn normalize_audio_samples(mut samples: Vec<f32>) -> Vec<f32> {
-    // First, find the maximum absolute value
-    let max_abs = samples
-        .iter()
-        .filter(|s| s.is_finite())
-        .map(|s| s.abs())
-        .fold(0.0f32, |a, b| a.max(b));
-
-    if max_abs > 1.0 {
-        // Audio exceeds valid range - normalize by scaling
-        info!(
-            "Audio samples exceed valid range (max: {:.3}), normalizing...",
-            max_abs
-        );
-        let scale = 1.0 / max_abs;
-        for sample in &mut samples {
-            *sample *= scale;
+    let mut max_abs = 0.0f32;
+    for sample in &mut samples {
+        if sample.is_finite() {
+            max_abs = max_abs.max(sample.abs());
+        } else {
+            *sample = 0.0;
         }
     }
 
-    // Also clamp any remaining edge cases (NaN, infinity, etc.)
+    // Lift quiet files before speech detection, with the same gain ceiling as live capture.
+    const MIN_PEAK: f32 = 0.25;
+    let scale = if max_abs > 1.0 {
+        1.0 / max_abs
+    } else if max_abs > 0.0 && max_abs < MIN_PEAK {
+        let max_gain = 10_f32.powf(super::audio_processing::MAX_GAIN_DB as f32 / 20.0);
+        (MIN_PEAK / max_abs).min(max_gain)
+    } else {
+        return samples;
+    };
+
     for sample in &mut samples {
-        if !sample.is_finite() {
-            *sample = 0.0;
-        } else {
-            *sample = sample.clamp(-1.0, 1.0);
-        }
+        *sample = (*sample * scale).clamp(-1.0, 1.0);
     }
 
     samples
@@ -590,8 +590,10 @@ mod tests {
             duration_seconds: 0.0001875,
         };
 
-        let result = audio.to_whisper_format();
-        assert_eq!(result.len(), 3);
+        let original = audio.samples.as_ptr();
+        let result = audio.into_whisper_format();
+        assert_eq!(result.as_ptr(), original);
+        assert_eq!(result, [0.1, 0.2, 0.3]);
     }
 
     #[test]
@@ -604,7 +606,7 @@ mod tests {
             duration_seconds: 0.000125,
         };
 
-        let result = audio.to_whisper_format();
+        let result = audio.into_whisper_format();
         assert_eq!(result.len(), 2); // Should be mono now
         // Average of (0.2, 0.4) = 0.3 and (0.6, 0.8) = 0.7
         assert!((result[0] - 0.3).abs() < 0.001);
@@ -623,7 +625,7 @@ mod tests {
             duration_seconds: 4800.0 / 48000.0,
         };
 
-        let result = audio.to_whisper_format();
+        let result = audio.into_whisper_format();
         // Output length should be approximately input_len / 3 (16000/48000 ratio)
         // 4800 / 3 = 1600
         assert!(!result.is_empty(), "Result should not be empty");
@@ -756,7 +758,7 @@ mod tests {
             duration_seconds: 1000.0 / 48000.0,
         };
 
-        let result = audio.to_whisper_format();
+        let result = audio.into_whisper_format();
         // Should complete without error and produce valid output
         assert!(!result.is_empty());
         assert!(result.len() < 1000); // Downsampled
@@ -770,6 +772,16 @@ mod tests {
         for (i, &s) in result.iter().enumerate() {
             assert!((s - samples[i]).abs() < 0.001);
         }
+    }
+
+    #[test]
+    fn quiet_files_get_bounded_gain_and_silence_stays_silent() {
+        let speech = normalize_audio_samples(vec![0.05, -0.10, 0.0]);
+        assert_eq!(speech, [0.125, -0.25, 0.0]);
+        let faint = normalize_audio_samples(vec![0.001, f32::NAN]);
+        assert!((faint[0] - 0.01585).abs() < 0.00001);
+        assert_eq!(faint[1], 0.0);
+        assert_eq!(normalize_audio_samples(vec![0.0; 8]), [0.0; 8]);
     }
 
     #[test]

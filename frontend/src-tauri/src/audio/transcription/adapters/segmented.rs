@@ -17,11 +17,8 @@
 // has the same constraint for a different reason — one process, one loaded
 // model.
 
-use crate::audio::common::{
-    split_segment_at_silence, DIARIZED_MAX_SEGMENT_SAMPLES, LIVE_MAX_SEGMENT_SAMPLES,
-};
 use crate::audio::transcription::ports::{Transcriber, TranscriptChunk, TranscriptSink};
-use crate::audio::vad::{ContinuousVadProcessor, SpeechSegment};
+use crate::audio::vad::{ContinuousVadProcessor, SpeechSegment, LIVE_REDEMPTION_MS};
 use crate::transcribe_engine::{keep_partial_on_truncation, mean_token_confidence, speaker_turns};
 use anyhow::Result;
 use log::warn;
@@ -31,10 +28,6 @@ use transcribe_cpp::{RunOptions, Session};
 /// Pipeline audio is already mono 16kHz, which is what the VAD and every model
 /// want.
 const SAMPLE_RATE: u32 = 16_000;
-
-/// How long VAD waits through a pause before closing a segment. Matches the
-/// import path so live and file transcripts segment the same way.
-const VAD_REDEMPTION_MS: u32 = 2_000;
 
 /// Most un-transcribed audio to hold before dropping the oldest segments. A
 /// model slower than real time otherwise grows this queue for the whole
@@ -183,7 +176,6 @@ pub struct SegmentedTranscriber {
     vad: ContinuousVadProcessor,
     pending: VecDeque<SpeechSegment>,
     backlog_warned: bool,
-    max_segment_samples: usize,
     attribute_speakers: bool,
     levels: SourceLevels,
 }
@@ -196,14 +188,9 @@ impl SegmentedTranscriber {
     pub fn with_attribution(decoder: Decoder, attribute_speakers: bool) -> Result<Self> {
         Ok(Self {
             decoder,
-            vad: ContinuousVadProcessor::new(SAMPLE_RATE, VAD_REDEMPTION_MS)?,
+            vad: ContinuousVadProcessor::new(SAMPLE_RATE, LIVE_REDEMPTION_MS)?,
             pending: VecDeque::new(),
             backlog_warned: false,
-            max_segment_samples: if attribute_speakers {
-                DIARIZED_MAX_SEGMENT_SAMPLES
-            } else {
-                LIVE_MAX_SEGMENT_SAMPLES
-            },
             attribute_speakers,
             levels: SourceLevels::default(),
         })
@@ -275,21 +262,13 @@ impl SegmentedTranscriber {
 
 impl Transcriber for SegmentedTranscriber {
     fn feed(&mut self, pcm_16k: &[f32], sink: &mut dyn TranscriptSink) -> Result<()> {
-        // Losing a chunk to VAD is recoverable; ending the meeting's transcript
-        // over it is not.
-        match self.vad.process_audio(pcm_16k) {
-            Ok(segments) => enqueue(segments, &mut self.pending, self.max_segment_samples),
-            Err(e) => warn!("VAD processing failed: {e}"),
-        }
+        self.pending.extend(self.vad.process_audio(pcm_16k)?);
         self.drain(sink);
         Ok(())
     }
 
     fn finish(&mut self, sink: &mut dyn TranscriptSink) -> Result<()> {
-        match self.vad.flush() {
-            Ok(segments) => enqueue(segments, &mut self.pending, self.max_segment_samples),
-            Err(e) => warn!("VAD flush failed: {e}"),
-        }
+        self.pending.extend(self.vad.flush()?);
         self.drain(sink);
         Ok(())
     }
@@ -297,20 +276,6 @@ impl Transcriber for SegmentedTranscriber {
     fn note_levels(&mut self, start_s: f64, mic_rms: f32, sys_rms: f32) {
         if self.attribute_speakers {
             self.levels.note(start_s, mic_rms, sys_rms);
-        }
-    }
-}
-
-/// Queue segments, splitting any too long for a single decode.
-///
-/// The cap is what the speaker experiences as latency: one decode must not be
-/// allowed to hold the whole transcript hostage.
-fn enqueue(segments: Vec<SpeechSegment>, pending: &mut VecDeque<SpeechSegment>, cap: usize) {
-    for segment in segments {
-        if segment.samples.len() > cap {
-            pending.extend(split_segment_at_silence(&segment, cap));
-        } else {
-            pending.push_back(segment);
         }
     }
 }
@@ -449,29 +414,5 @@ mod tests {
             20_000.0,
             "the oldest speech must be what goes, not the newest"
         );
-    }
-
-    /// A single over-long segment cannot be trimmed to fit without discarding
-    /// everything, so enqueue() has to have split it before it gets here.
-    /// A single over-long segment cannot be trimmed to fit without discarding
-    /// everything, so enqueue() has to have split it before it gets here.
-    #[test]
-    fn a_long_utterance_is_split_before_it_can_starve_the_backlog() {
-        let mut pending = VecDeque::new();
-        enqueue(vec![segment(40.0, 0.0)], &mut pending, LIVE_MAX_SEGMENT_SAMPLES);
-
-        assert!(pending.len() > 1, "a 40s utterance must be split, got {}", pending.len());
-        assert!(
-            pending.iter().all(|s| s.samples.len() <= LIVE_MAX_SEGMENT_SAMPLES * 2),
-            "no sub-segment should be wildly past the cap"
-        );
-    }
-
-    #[test]
-    fn short_segments_pass_through_unsplit() {
-        let mut pending = VecDeque::new();
-        enqueue(vec![segment(3.0, 0.0)], &mut pending, LIVE_MAX_SEGMENT_SAMPLES);
-        assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].samples.len(), 3 * SAMPLE_RATE as usize);
     }
 }

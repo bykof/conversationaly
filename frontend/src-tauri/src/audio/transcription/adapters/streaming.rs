@@ -85,11 +85,15 @@ impl<'a> StreamingTranscriber<'a> {
     }
 
     /// Send on whatever committed text is new since the last call.
-    fn emit_committed(&mut self, audio_committed_ms: i64, sink: &mut dyn TranscriptSink) {
-        let committed = self.stream.text().committed;
+    fn emit_committed(
+        &mut self,
+        committed: &str,
+        audio_committed_ms: i64,
+        sink: &mut dyn TranscriptSink,
+    ) {
         let audio_end = audio_committed_ms as f64 / 1000.0;
 
-        if let Some(chunk) = self.cursor.advance(&committed, audio_end) {
+        if let Some(chunk) = self.cursor.advance(committed, audio_end) {
             self.commits += 1;
             sink.committed(chunk);
         }
@@ -177,11 +181,15 @@ impl Transcriber for StreamingTranscriber<'_> {
         let update = update?;
         self.measure(&update);
 
-        if update.committed_changed {
-            self.emit_committed(update.audio_committed_ms, sink);
-        }
-        if update.tentative_changed {
-            sink.tentative(&self.stream.text().tentative);
+        // text() copies the entire transcript, including both halves.
+        if update.committed_changed || update.tentative_changed {
+            let text = self.stream.text();
+            if update.committed_changed {
+                self.emit_committed(&text.committed, update.audio_committed_ms, sink);
+            }
+            if update.tentative_changed {
+                sink.tentative(&text.tentative);
+            }
         }
         Ok(())
     }
@@ -189,7 +197,7 @@ impl Transcriber for StreamingTranscriber<'_> {
     fn finish(&mut self, sink: &mut dyn TranscriptSink) -> Result<()> {
         let update = self.stream.finalize();
         if let Ok(update) = update.as_ref() {
-            self.emit_committed(update.audio_committed_ms, sink);
+            self.emit_committed(&self.stream.text().committed, update.audio_committed_ms, sink);
         }
         // Reported before the `?` propagates: a stream that failed to finalize
         // is exactly the one whose numbers you want to see.

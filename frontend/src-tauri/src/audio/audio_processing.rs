@@ -148,7 +148,7 @@ pub struct LoudnessNormalizer {
 /// a lot of boost, so capping at +12dB would defeat the feature this exists
 /// for. Cutting never needs the same range.
 const MIN_GAIN_DB: f64 = -12.0;
-const MAX_GAIN_DB: f64 = 24.0;
+pub(super) const MAX_GAIN_DB: f64 = 24.0;
 
 /// Per-sample approach rate toward the measured gain. ~1/(0.25s at 48kHz), so
 /// a gain change settles in about a quarter of a second — fast enough to track

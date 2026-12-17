@@ -1,7 +1,6 @@
 use anyhow::{anyhow, Result};
-use silero_rs::{VadConfig, VadSession, VadTransition};
 use log::{debug, info, warn};
-use std::collections::VecDeque;
+use silero_rs::{VadConfig, VadSession, VadTransition};
 use std::time::Duration;
 
 /// Represents a complete speech segment detected by VAD
@@ -16,31 +15,24 @@ pub struct SpeechSegment {
 /// Processes audio in 30ms chunks but returns complete speech segments
 pub struct ContinuousVadProcessor {
     session: VadSession,
-    chunk_size: usize,
+    max_segment_samples: usize,
     buffer: Vec<f32>,
-    speech_segments: VecDeque<SpeechSegment>,
+    speech_segments: Vec<SpeechSegment>,
     current_speech: Vec<f32>,
     in_speech: bool,
     processed_samples: usize,
-    /// Set once this utterance has been cut short by [`MAX_UTTERANCE_SAMPLES`].
+    /// Set once this utterance has been cut short by the segment limit.
     /// The VAD's own SpeechEnd carries the *whole* utterance, so after a cut only
     /// the tail we accumulated since is new text.
     mid_utterance_cut: bool,
-    // State tracking for smart logging
-    last_logged_state: bool,
 }
 
-/// Longest unbroken speech that can accumulate before a segment is cut anyway.
-///
-/// A segment normally closes on silence (`redemption_time`), which means a
-/// speaker who never pauses produces nothing at all: the live batch path decodes
-/// whole segments, so the transcript would stay empty until they stopped talking
-/// and then arrive in one lump — most of it discarded by the backlog cap.
-const MAX_UTTERANCE_SAMPLES: usize = crate::audio::common::LIVE_MAX_SEGMENT_SAMPLES;
-
-/// Upper bound on a VAD frame, so a frame can live on the stack. The frame is
-/// 30ms at 16kHz (480 samples); this leaves room without being a real limit.
-const MAX_CHUNK_SAMPLES: usize = 1024;
+const FRAME_SAMPLES: usize = 480; // Silero takes 30ms at 16 kHz.
+// Release live phrases sooner. Files can bridge longer pauses for more context.
+pub(crate) const LIVE_REDEMPTION_MS: u32 = 1_200;
+pub(crate) const FILE_REDEMPTION_MS: u32 = 2_000;
+const LIVE_MAX_SEGMENT_SAMPLES: usize = 8 * 16_000;
+pub(crate) const FILE_MAX_SEGMENT_SAMPLES: usize = 12 * 16_000;
 
 /// How much audio to keep in front of speech that has not been reported yet.
 ///
@@ -50,32 +42,39 @@ const MAX_CHUNK_SAMPLES: usize = 1024;
 /// mid-word — which is what happened to every force-cut and flushed segment.
 const PRE_ROLL_SAMPLES: usize = 9600; // 600ms @ 16kHz
 
+/// Look back 1.5s at most. Center the cut inside a quiet 200ms window.
+/// Measure variance so a DC offset doesn't hide pauses.
+fn quiet_cut(samples: &[f32]) -> usize {
+    const WINDOW: usize = 3200;
+    let mut best = samples.len();
+    let mut energy = 0.02 * 0.02 * WINDOW as f32;
+    let start = samples.len().saturating_sub(24_000);
+    for end in (start + WINDOW..=samples.len()).rev().step_by(FRAME_SAMPLES) {
+        let window = &samples[end - WINDOW..end];
+        let mean = window.iter().sum::<f32>() / WINDOW as f32;
+        let sum = window.iter().map(|x| (x - mean).powi(2)).sum::<f32>();
+        if sum < energy {
+            energy = sum;
+            best = end - WINDOW / 2;
+        }
+    }
+    best
+}
+
 impl ContinuousVadProcessor {
     pub fn new(input_sample_rate: u32, redemption_time_ms: u32) -> Result<Self> {
         // Silero VAD MUST use 16kHz - this is hardcoded requirement
         const VAD_SAMPLE_RATE: u32 = 16000;
 
-        // Use STRICT settings to prevent silence from reaching Whisper
-        let mut config = VadConfig::default();
-        config.sample_rate = VAD_SAMPLE_RATE as usize;
-
-        // CONTINUOUS SPEECH FIX: Tuned for capturing complete 5+ second utterances
-        // Previous: 0.55/0.40 with 400ms redemption was fragmenting speech into 40ms segments
-        // New: More lenient thresholds + longer redemption for continuous speech
-        config.positive_speech_threshold = 0.50;  // Silero default - good for continuous speech
-        config.negative_speech_threshold = 0.35;  // Silero default - allows natural pauses
-
-        // CRITICAL FIX: Removed redemption_time capping to support long continuous speech
-        // Previous: capped at 400ms, causing VAD to fragment 5-second speech into 40ms segments
-        // New: Use full redemption_time from pipeline (2000ms) to bridge natural pauses
-        config.redemption_time = Duration::from_millis(redemption_time_ms as u64);
-        config.pre_speech_pad = Duration::from_millis(300);   // Pre-speech padding for context
-        config.post_speech_pad = Duration::from_millis(400);  // Increased: more context at end
-
-        // CRITICAL FIX: Increased min_speech_time to prevent tiny 40ms fragments
-        // Previous: 100ms allowed too-short segments that Whisper rejects
-        // New: 250ms ensures segments are substantial enough for Whisper (>100ms requirement)
-        config.min_speech_time = Duration::from_millis(250);  // Prevent tiny fragments
+        let config = VadConfig {
+            sample_rate: VAD_SAMPLE_RATE as usize,
+            positive_speech_threshold: 0.50,
+            negative_speech_threshold: 0.35,
+            redemption_time: Duration::from_millis(redemption_time_ms as u64),
+            pre_speech_pad: Duration::from_millis(300),
+            post_speech_pad: Duration::from_millis(400.min(redemption_time_ms as u64)),
+            min_speech_time: Duration::from_millis(250),
+        };
 
         debug!("Creating VAD session with: sample_rate={}Hz, redemption={}ms, min_speech={}ms, input_rate={}Hz",
                VAD_SAMPLE_RATE, redemption_time_ms, 250, input_sample_rate);
@@ -83,23 +82,15 @@ impl ContinuousVadProcessor {
         let session = VadSession::new(config)
             .map_err(|e| anyhow!("Failed to create VAD session: {:?}", e))?;
 
-        // VAD uses 30ms chunks at 16kHz (480 samples)
-        let vad_chunk_size = (VAD_SAMPLE_RATE as f32 * 0.03) as usize; // 480 samples
-
-        info!("VAD processor created: input={}Hz, vad={}Hz, chunk_size={} samples",
-              input_sample_rate, VAD_SAMPLE_RATE, vad_chunk_size);
-
         Ok(Self {
             session,
-            chunk_size: vad_chunk_size,
-            buffer: Vec::with_capacity(vad_chunk_size * 2),
-            speech_segments: VecDeque::new(),
+            max_segment_samples: LIVE_MAX_SEGMENT_SAMPLES,
+            buffer: Vec::with_capacity(FRAME_SAMPLES * 2),
+            speech_segments: Vec::new(),
             current_speech: Vec::new(),
             in_speech: false,
             processed_samples: 0,
             mid_utterance_cut: false,
-            // Initialize state tracking
-            last_logged_state: false,
         })
     }
 
@@ -109,31 +100,22 @@ impl ContinuousVadProcessor {
     /// so the resampling branch that used to live here was dead code wrapped
     /// around the app's worst resampler.
     pub fn process_audio(&mut self, samples: &[f32]) -> Result<Vec<SpeechSegment>> {
-        self.buffer.extend_from_slice(samples);
+        // Sanitize once, including the partial frame that may go straight to flush.
+        // A NaN can poison Silero's recurrent state for the rest of the meeting.
+        self.buffer.extend(
+            samples.iter().map(|&s| if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 }),
+        );
 
-        // Consume whole frames, then drop them in one go. Draining 480 samples
-        // off the front per frame memmoved the remaining buffer every time and
-        // allocated a Vec per 30ms of audio.
-        let consumable = self.buffer.len() - self.buffer.len() % self.chunk_size;
-        for start in (0..consumable).step_by(self.chunk_size) {
-            // Copied out because process_chunk needs &mut self. One fixed-size
-            // frame on the stack, not a heap allocation per frame.
-            let mut frame = [0.0f32; MAX_CHUNK_SAMPLES];
-            let frame = &mut frame[..self.chunk_size];
-            frame.copy_from_slice(&self.buffer[start..start + self.chunk_size]);
-            // Silero rejects a frame outright if any sample is outside [-1, 1],
-            // and we drop the whole 30ms when it does. Every producer can
-            // overshoot: sinc resampling rings past the peak it was handed (the
-            // live mixer clamps to exactly 1.0, so its output is the worst
-            // case), and imported float WAVs are not bounded at all.
-            for sample in frame.iter_mut() {
-                *sample = sample.clamp(-1.0, 1.0);
-            }
+        let mut buffer = std::mem::take(&mut self.buffer);
+        let mut frames = buffer.chunks_exact(FRAME_SAMPLES);
+        for frame in &mut frames {
+            // On failure never replay already processed frames on the next feed.
             self.process_chunk(frame)?;
         }
-        self.buffer.drain(..consumable);
+        buffer.drain(..buffer.len() - frames.remainder().len());
+        self.buffer = buffer;
 
-        Ok(self.speech_segments.drain(..).collect())
+        Ok(std::mem::take(&mut self.speech_segments))
     }
 
     /// Flush any remaining audio and return final speech segments
@@ -153,82 +135,48 @@ impl ContinuousVadProcessor {
             self.buffer.clear();
         }
 
-        // Force end any ongoing speech
         if self.in_speech {
-            self.cut_current_speech(0.8, 0); // estimated confidence for a forced end
+            self.cut_current_speech(0.8, self.processed_samples);
             self.in_speech = false;
             self.mid_utterance_cut = false;
         }
 
-        Ok(self.speech_segments.drain(..).collect())
+        Ok(std::mem::take(&mut self.speech_segments))
     }
 
     fn process_chunk(&mut self, chunk: &[f32]) -> Result<()> {
-        // Track accumulated speech buffer size to detect memory issues
-        let current_speech_size = self.current_speech.len();
-        if current_speech_size > 1_000_000 {
-            // More than ~62 seconds of accumulated speech at 16kHz
-            warn!("VAD: Accumulated speech buffer is large: {} samples ({:.1}s) - possible memory issue",
-                  current_speech_size, current_speech_size as f64 / 16000.0);
-        }
-
-        let transitions = self.session.process(chunk)
+        let transitions = self
+            .session
+            .process(chunk)
             .map_err(|e| anyhow!("VAD processing failed: {}", e))?;
 
-        // Silero has consumed this frame by the time process() returns, so
-        // count it now: the transitions below carry timestamps on that clock,
-        // and comparing them against a sample counter that is one frame behind
-        // is how trailing silence gets mis-measured.
+        // Silero backdates SpeechStart. Preserve the onset for forced cuts and flush.
         self.processed_samples += chunk.len();
-
-        // Accumulate unconditionally, in speech or not. This buffer used to be
-        // cleared on SpeechStart, which sounds right and is not: Silero cannot
-        // raise SpeechStart until min_speech_time has already passed, and it
-        // backdates its own segments by pre_speech_pad to compensate. Clearing
-        // at that point threw away the ~570ms of audio containing the first
-        // word or two of the utterance. Silero's own segments were unaffected,
-        // so this only ever showed up on force-cut and flushed segments — long
-        // utterances and the end of every recording — as transcripts that
-        // start mid-sentence.
         self.current_speech.extend_from_slice(chunk);
 
-        // Log transitions for debugging
-        if !transitions.is_empty() {
-            debug!("VAD transitions at sample {}: {} transitions", self.processed_samples, transitions.len());
-        }
-
-        // Handle VAD transitions
         for transition in transitions {
             match transition {
                 VadTransition::SpeechStart { timestamp_ms } => {
-                    // Only log if state changed
-                    if !self.last_logged_state {
-                        debug!("VAD: Speech started at {}ms", timestamp_ms);
-                        self.last_logged_state = true;
-                    }
+                    debug!("VAD: Speech started at {timestamp_ms}ms");
                     self.in_speech = true;
                 }
                 VadTransition::SpeechEnd { start_timestamp_ms, end_timestamp_ms, samples } => {
-                    // Only log if we were previously in speech state
-                    if self.last_logged_state {
-                        debug!("VAD: Speech ended at {}ms (duration: {}ms)", end_timestamp_ms, end_timestamp_ms - start_timestamp_ms);
-                        self.last_logged_state = false;
-                    }
+                    debug!("VAD: Speech ended at {end_timestamp_ms}ms");
                     self.in_speech = false;
 
                     if self.mid_utterance_cut {
-                        // The head of this utterance already went out as forced
-                        // cuts, and `samples` is the WHOLE utterance — emitting
-                        // it would transcribe the same speech twice. So emit
-                        // only the tail we have accumulated since the last cut,
-                        // minus the redemption silence: we kept accumulating
-                        // through it, because in_speech stays true until Silero
-                        // finally calls the end, and 2s of silence handed to a
-                        // decoder is 2s of hallucination risk and a segment
-                        // whose end timestamp is 2s late.
+                        // Silero returns the whole utterance. Keep only the uncommitted
+                        // tail, excluding the wait for silence and padding-only tails.
                         self.mid_utterance_cut = false;
-                        let trailing = self.samples_since_ms(end_timestamp_ms as f64);
-                        self.cut_current_speech(0.9, trailing);
+                        let end = end_timestamp_ms * 16;
+                        let trailing = self.processed_samples.saturating_sub(end);
+                        if self.session.current_silence_samples() >= self.current_speech.len() {
+                            self.current_speech.clear();
+                        } else {
+                            let keep = self.current_speech.len().saturating_sub(trailing);
+                            self.current_speech.truncate(keep);
+                            self.cut_current_speech(0.9, end);
+                        }
                     } else {
                         // Silero's own segment already carries pre/post padding
                         // and excludes the redemption silence, so prefer it.
@@ -249,7 +197,7 @@ impl ContinuousVadProcessor {
                             info!("VAD: Completed speech segment: {:.1}ms duration, {} samples",
                                   end_timestamp_ms - start_timestamp_ms, segment.samples.len());
 
-                            self.speech_segments.push_back(segment);
+                            self.speech_segments.push(segment);
                         }
 
                         self.current_speech.clear();
@@ -259,16 +207,22 @@ impl ContinuousVadProcessor {
         }
 
         if self.in_speech {
-            // Cut BEFORE the next frame would take us past the cap, not after.
-            // Overshooting by one frame put every forced cut over
-            // LIVE_MAX_SEGMENT_SAMPLES, so stream_worker's enqueue() split each
-            // one again — turning every long utterance into two decodes with a
-            // seam in the middle of a word.
-            if self.current_speech.len() + self.chunk_size > MAX_UTTERANCE_SAMPLES {
+            // Leave room for the next frame, including a partial frame on flush.
+            if self.current_speech.len() + FRAME_SAMPLES > self.max_segment_samples {
                 self.mid_utterance_cut = true;
-                self.cut_current_speech(0.8, 0); // forced cut, not a VAD-confirmed end
+                let split = quiet_cut(&self.current_speech);
+                let tail = self.current_speech.split_off(split);
+                self.cut_current_speech(0.8, self.processed_samples - tail.len());
+                self.current_speech = tail;
             }
         } else {
+            // Silero normally frees its own audio on SpeechEnd. Long silence may
+            // never trigger one. Trim only in confirmed silence, away from onset.
+            if self.processed_samples % (FRAME_SAMPLES * 200) == 0
+                && self.session.current_silence_samples() >= PRE_ROLL_SAMPLES
+            {
+                self.session.trim_start_silence();
+            }
             // Idle: keep only enough history to open the next utterance cleanly.
             let excess = self.current_speech.len().saturating_sub(PRE_ROLL_SAMPLES);
             if excess > 0 {
@@ -279,29 +233,11 @@ impl ContinuousVadProcessor {
         Ok(())
     }
 
-    /// How many samples we have taken in since the given point on Silero's
-    /// millisecond clock. Both counters start at the session's first sample.
-    fn samples_since_ms(&self, timestamp_ms: f64) -> usize {
-        let at = (timestamp_ms / 1000.0 * 16000.0) as usize;
-        self.processed_samples.saturating_sub(at)
-    }
-
-    /// Close a segment on the speech accumulated so far without ending the
-    /// utterance. Timestamps come from our own sample counter because the VAD
-    /// has not reported an end for this speech yet.
-    ///
-    /// `trailing_silence` is how many samples at the end are known not to be
-    /// speech (the redemption gap Silero waited through before calling the
-    /// end); they are dropped so the decoder is not handed silence and the
-    /// segment's end timestamp is honest.
-    fn cut_current_speech(&mut self, confidence: f32, trailing_silence: usize) {
-        let keep = self.current_speech.len().saturating_sub(trailing_silence);
-        self.current_speech.truncate(keep);
+    fn cut_current_speech(&mut self, confidence: f32, end_sample: usize) {
         if self.current_speech.is_empty() {
             return;
         }
-        let sample_to_ms = |s: usize| (s as f64 / 16000.0) * 1000.0;
-        let end_sample = self.processed_samples.saturating_sub(trailing_silence);
+        let sample_to_ms = |s: usize| s as f64 / 16.0;
         let end_ms = sample_to_ms(end_sample);
         let start_ms = sample_to_ms(end_sample.saturating_sub(self.current_speech.len()));
 
@@ -312,7 +248,7 @@ impl ContinuousVadProcessor {
             self.current_speech.len() as f64 / 16000.0
         );
 
-        self.speech_segments.push_back(SpeechSegment {
+        self.speech_segments.push(SpeechSegment {
             samples: std::mem::take(&mut self.current_speech),
             start_timestamp_ms: start_ms,
             end_timestamp_ms: end_ms,
@@ -378,6 +314,7 @@ where
     F: FnMut(u32, usize) -> bool,
 {
     let mut processor = ContinuousVadProcessor::new(16000, redemption_time_ms)?;
+    processor.max_segment_samples = FILE_MAX_SEGMENT_SAMPLES;
 
     let total_samples = samples_mono_16k.len();
 
@@ -483,6 +420,71 @@ mod tests {
         samples
     }
 
+    #[test]
+    fn cuts_find_pauses_and_preserve_every_sample_and_timestamp() {
+        for cap in [LIVE_MAX_SEGMENT_SAMPLES, FILE_MAX_SEGMENT_SAMPLES] {
+            let mut vad = ContinuousVadProcessor::new(16000, LIVE_REDEMPTION_MS).unwrap();
+            vad.max_segment_samples = cap;
+            vad.in_speech = true;
+            let mut audio: Vec<_> = (0..2 * cap + 173)
+                .map(|i| if i % 2 == 0 { 0.3 } else { -0.1 })
+                .collect();
+            // The input has a DC offset even during the pause.
+            let pause = cap - 16_000..cap - 11_200;
+            audio[pause.clone()].fill(0.1);
+            let mut segments = Vec::new();
+            for chunk in audio.chunks(797) {
+                segments.extend(vad.process_audio(chunk).unwrap());
+            }
+            segments.extend(vad.flush().unwrap());
+            assert!(pause.contains(&segments[0].samples.len()));
+            let mut pos = 0;
+            for segment in segments {
+                assert!(segment.samples.len() <= cap);
+                assert_eq!(segment.start_timestamp_ms, pos as f64 / 16.0);
+                assert_eq!(segment.samples, audio[pos..pos + segment.samples.len()]);
+                pos += segment.samples.len();
+                assert_eq!(segment.end_timestamp_ms, pos as f64 / 16.0);
+            }
+            assert_eq!(pos, audio.len());
+            assert!(vad.flush().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn no_quiet_window_keeps_the_full_segment() {
+        let samples = [0.2, -0.2].repeat(LIVE_MAX_SEGMENT_SAMPLES / 2);
+        assert_eq!(quiet_cut(&samples), samples.len());
+    }
+
+    #[test]
+    fn short_speech_is_only_emitted_once_at_flush() {
+        let mut vad = ContinuousVadProcessor::new(16000, LIVE_REDEMPTION_MS).unwrap();
+        vad.in_speech = true;
+        let samples = vec![0.1; 16_000];
+        assert!(vad.process_audio(&samples).unwrap().is_empty());
+        let segments = vad.flush().unwrap();
+        assert_eq!(segments.len(), 1);
+        assert_eq!(segments[0].samples, samples);
+        assert!(vad.flush().unwrap().is_empty());
+    }
+
+    #[test]
+    fn invalid_samples_do_not_poison_later_frames_or_the_tail() {
+        let mut vad = ContinuousVadProcessor::new(16000, LIVE_REDEMPTION_MS).unwrap();
+        vad.in_speech = true;
+        let mut samples = vec![0.1; FRAME_SAMPLES * 2];
+        samples[FRAME_SAMPLES] = f32::NAN;
+        vad.process_audio(&samples).unwrap();
+        vad.process_audio(&[f32::INFINITY, -1.5, 0.25]).unwrap();
+        let segments = vad.flush().unwrap();
+        assert_eq!(segments.len(), 1);
+        let pcm = &segments[0].samples;
+        assert_eq!(pcm.len(), samples.len() + 3);
+        assert_eq!(pcm[FRAME_SAMPLES], 0.0);
+        assert_eq!(&pcm[samples.len()..], &[0.0, -1.0, 0.25]);
+    }
+
     /// Regression: a segment only ever closed on VAD-detected silence, so a
     /// speaker who never pauses produced nothing at all until they stopped.
     /// Live transcription showed an empty screen for the whole utterance, and the
@@ -509,8 +511,8 @@ mod tests {
         );
         let longest = segments.iter().map(|s| s.samples.len()).max().unwrap();
         assert!(
-            longest <= MAX_UTTERANCE_SAMPLES + 1600,
-            "segment of {longest} samples ignores the {MAX_UTTERANCE_SAMPLES}-sample cut"
+            longest <= LIVE_MAX_SEGMENT_SAMPLES,
+            "segment of {longest} samples ignores the {LIVE_MAX_SEGMENT_SAMPLES}-sample cut"
         );
         // Cuts must partition the audio, not overlap it: re-decoding speech that
         // already went out is how the transcript ends up saying things twice.
@@ -522,12 +524,8 @@ mod tests {
         assert_eq!(emitted, secs * 16000, "emitted audio should equal audio fed");
     }
 
-    /// Regression: forced cuts landed one frame PAST the cap, so
-    /// `stream_worker::enqueue` saw an over-long segment and split every one of
-    /// them again — an extra decode per long utterance, with the seam falling
-    /// wherever the split heuristic landed rather than at a pause.
     #[test]
-    fn a_forced_cut_never_exceeds_the_cap_that_would_re_split_it() {
+    fn a_forced_cut_never_exceeds_the_live_cap() {
         let mut vad = ContinuousVadProcessor::new(16000, 2000).expect("VAD");
         vad.in_speech = true; // mid-utterance, no SpeechEnd coming
 
@@ -539,8 +537,8 @@ mod tests {
         assert!(!segments.is_empty(), "expected forced cuts");
         for segment in &segments {
             assert!(
-                segment.samples.len() <= MAX_UTTERANCE_SAMPLES,
-                "a cut of {} samples is over the {MAX_UTTERANCE_SAMPLES} cap and will be split again",
+                segment.samples.len() <= LIVE_MAX_SEGMENT_SAMPLES,
+                "a cut of {} samples is over the {LIVE_MAX_SEGMENT_SAMPLES} cap",
                 segment.samples.len()
             );
         }
@@ -598,6 +596,8 @@ mod tests {
         let mut vad = ContinuousVadProcessor::new(16000, 2000).expect("VAD");
         for _ in 0..60 {
             vad.process_audio(&vec![0.0f32; 16000]).expect("process"); // 60s
+            let (start, end) = vad.session.current_buffer_range();
+            assert!(end - start < Duration::from_secs(7));
         }
         assert!(
             vad.current_speech.len() <= PRE_ROLL_SAMPLES,
@@ -607,28 +607,38 @@ mod tests {
     }
 
     #[test]
+    fn live_releases_a_phrase_before_file_mode_with_the_same_padding() {
+        let audio = generate_test_audio_with_speech(9.0, 16000);
+        let first = |wait| {
+            let mut vad = ContinuousVadProcessor::new(16000, wait).unwrap();
+            for (i, chunk) in audio.chunks(FRAME_SAMPLES).enumerate() {
+                if let Some(segment) = vad.process_audio(chunk).unwrap().pop() {
+                    return (i * 30, segment);
+                }
+            }
+            panic!("expected a completed phrase before flush");
+        };
+        let (live_ms, live) = first(LIVE_REDEMPTION_MS);
+        let (file_ms, file) = first(FILE_REDEMPTION_MS);
+        assert!(live_ms + 750 <= file_ms);
+        assert_eq!(live.samples, file.samples);
+        assert_eq!(live.end_timestamp_ms, file.end_timestamp_ms);
+    }
+
+    #[test]
     fn test_vad_chunked_vs_single_processing() {
-        // Generate 60 seconds of audio with speech patterns at 16kHz
-        let audio = generate_test_audio_with_speech(60.0, 16000);
-        println!("Generated {} samples ({:.1}s)", audio.len(), audio.len() as f32 / 16000.0);
-
-        // Process all at once (like small files)
-        let segments_single = get_speech_chunks(&audio, 2000).expect("Single processing failed");
-        println!("Single processing found {} segments", segments_single.len());
-
-        // Process in chunks (like large files)
-        let segments_chunked = get_speech_chunks_with_progress(&audio, 2000, |progress, segments| {
-            println!("Chunked progress: {}%, {} segments", progress, segments);
-            true // Don't cancel
-        }).expect("Chunked processing failed");
-        println!("Chunked processing found {} segments", segments_chunked.len());
-
-        // Both should find the same number of segments (approximately)
-        // Allow some variance due to chunk boundary effects
-        let diff = (segments_single.len() as i32 - segments_chunked.len() as i32).abs();
-        assert!(diff <= 1,
-            "Chunked and single processing found different segment counts: {} vs {} (diff: {})",
-            segments_single.len(), segments_chunked.len(), diff);
+        let audio = generate_test_audio_with_speech(65.0, 16000);
+        let mut vad = ContinuousVadProcessor::new(16000, FILE_REDEMPTION_MS).unwrap();
+        vad.max_segment_samples = FILE_MAX_SEGMENT_SAMPLES;
+        let mut single = vad.process_audio(&audio).unwrap();
+        single.extend(vad.flush().unwrap());
+        let chunked = get_speech_chunks(&audio, FILE_REDEMPTION_MS).unwrap();
+        assert_eq!(single.len(), chunked.len());
+        for (a, b) in single.iter().zip(chunked) {
+            assert_eq!(a.start_timestamp_ms, b.start_timestamp_ms);
+            assert_eq!(a.end_timestamp_ms, b.end_timestamp_ms);
+            assert_eq!(a.samples, b.samples);
+        }
     }
 
     #[test]
@@ -752,4 +762,3 @@ mod tests {
         }
     }
 }
-

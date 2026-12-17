@@ -113,7 +113,7 @@ async fn run_diarization<R: Runtime>(
     .map_err(|e| anyhow!("Decode task panicked: {}", e))??;
 
     let duration_seconds = decoded.duration_seconds;
-    let audio = tokio::task::spawn_blocking(move || decoded.to_whisper_format())
+    let audio = tokio::task::spawn_blocking(move || decoded.into_whisper_format())
         .await
         .map_err(|e| anyhow!("Resample task panicked: {}", e))?;
 
