@@ -1,12 +1,12 @@
 {
-    "version": "1.5.2",
+    "version": "1.5.3",
     "description": "Privacy-first meeting assistant that transcribes and summarizes locally",
     "homepage": "https://github.com/bykof/conversationaly",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/bykof/conversationaly/releases/download/v1.5.2/conversationaly_1.5.2_x64-setup.exe#/dl.7z",
-            "hash": "4343d851d9527a573d5935229fbc3abd0c5ddf105b30113c02a4856f043b1e24"
+            "url": "https://github.com/bykof/conversationaly/releases/download/v1.5.3/conversationaly_1.5.3_x64-setup.exe#/dl.7z",
+            "hash": "2c87f9e9e9e4838b9d13cd24e98e7cabcdd83d2d040c0e9326ecaef8ad6e698a"
         }
     },
     "pre_install": "Remove-Item \"$dir\\`$PLUGINSDIR\", \"$dir\\uninstall.exe\" -Recurse -Force -ErrorAction SilentlyContinue",

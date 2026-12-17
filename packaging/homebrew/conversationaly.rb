@@ -17,8 +17,8 @@
 # detour. Drop it from the instructions once the app is signed and notarized.
 
 cask "conversationaly" do
-  version "1.5.2"
-  sha256 "1bc95358d6b81b7fc80ce8a220d56799129c42e8a328090db37f358de1632dd0"
+  version "1.5.3"
+  sha256 "bbf6a0f85a5bf5339b855c601a1afee00d5c15868249763bf861945d07d7a078"
 
   url "https://github.com/bykof/conversationaly/releases/download/v#{version}/Conversationaly_#{version}_aarch64.dmg",
       verified: "github.com/bykof/conversationaly/"
