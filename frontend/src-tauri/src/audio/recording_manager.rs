@@ -154,6 +154,7 @@ impl RecordingManager {
         let streams_started = Instant::now();
         self.stream_manager.start_streams(microphone_device.clone(), system_device.clone()).await?;
         self.start_timings.streams_ms = streams_started.elapsed().as_millis();
+        self.warn_if_system_audio_missing(system_device.as_ref());
 
         // Start device monitoring to detect disconnects
         if let Some(ref mut monitor) = self.device_monitor {
@@ -169,6 +170,18 @@ impl RecordingManager {
                self.stream_manager.active_stream_count());
 
         Ok(transcription_receiver)
+    }
+
+    /// `start_streams` only logs a system stream that will not open, because a
+    /// microphone-only recording is still worth having. Without this the user
+    /// finds out after the meeting that everyone else is missing from it.
+    fn warn_if_system_audio_missing(&self, requested: Option<&Arc<AudioDevice>>) {
+        if let (Some(device), None) = (requested, self.state.get_system_device()) {
+            self.recording_saver.warn(&format!(
+                "System audio from '{}' could not be captured. Only your microphone is being recorded.",
+                device.name
+            ));
+        }
     }
 
     /// Start recording with default devices and auto_save setting
@@ -617,5 +630,33 @@ impl Drop for RecordingManager {
     fn drop(&mut self) {
         // Note: Can't call async cleanup in Drop, but streams have their own Drop implementations
         self.state.cleanup();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::devices::DeviceType;
+    use super::*;
+
+    #[tokio::test]
+    async fn warns_only_when_requested_system_audio_did_not_open() {
+        let speakers = Arc::new(AudioDevice::new("Speakers".into(), DeviceType::Output));
+        let (warning, mut warnings) = mpsc::unbounded_channel();
+        let mut manager = RecordingManager::new();
+        manager.recording_saver.warn_on_failure =
+            Some(Arc::new(move |m: &str| warning.send(m.to_owned()).unwrap()));
+        // start_recording hands the same hook to the file writer before any stream opens.
+        let _writer = manager.recording_saver.start_accumulation(false);
+
+        manager.warn_if_system_audio_missing(None);
+        assert!(warnings.try_recv().is_err(), "microphone-only was a choice");
+
+        manager.warn_if_system_audio_missing(Some(&speakers));
+        let message = warnings.try_recv().expect("user was not told");
+        assert!(message.contains("Speakers"), "{message}");
+
+        manager.state.set_system_device(speakers.clone()); // what start_streams does on success
+        manager.warn_if_system_audio_missing(Some(&speakers));
+        assert!(warnings.try_recv().is_err(), "system audio is being recorded");
     }
 }

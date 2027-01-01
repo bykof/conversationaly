@@ -237,7 +237,7 @@ mod tests {
     /// on the default output before running. Repeat with each affected device.
     #[test]
     #[ignore = "requires live Windows WASAPI output"]
-    fn wasapi_loopback_uses_mix_format_and_captures() {
+    fn cpal_capture_wasapi_loopback() {
         let host = cpal::host_from_id(cpal::HostId::Wasapi).unwrap();
         let endpoint = host.default_output_device().expect("no default output device");
         let name = device_name(&endpoint).expect("no output device name");
