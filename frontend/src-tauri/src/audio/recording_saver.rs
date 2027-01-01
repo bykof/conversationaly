@@ -55,7 +55,7 @@ pub struct RecordingSaver {
     metadata: Option<MeetingMetadata>,
     transcript_segments: Arc<Mutex<Vec<TranscriptSegment>>>,
     worker: Option<tokio::task::JoinHandle<Result<()>>>,
-    warn_on_failure: Option<Box<dyn Fn(&str) + Send + Sync>>,
+    pub(super) warn_on_failure: Option<Arc<dyn Fn(&str) + Send + Sync>>,
     /// When transcripts.json was last written, so the incremental save can be
     /// rate-limited. See [`RecordingSaver::add_transcript_segment`].
     last_transcript_write: Arc<Mutex<Option<std::time::Instant>>>,
@@ -89,9 +89,16 @@ impl RecordingSaver {
 
     pub fn configure<R: Runtime>(&mut self, name: String, app: AppHandle<R>) {
         self.meeting_name = Some(name);
-        self.warn_on_failure = Some(Box::new(move |message| {
+        self.warn_on_failure = Some(Arc::new(move |message: &str| {
             let _ = app.emit("recording-save-warning", message);
         }));
+    }
+
+    /// Show the user a warning about the running recording.
+    pub fn warn(&self, message: &str) {
+        if let Some(notify) = &self.warn_on_failure {
+            notify(message);
+        }
     }
 
     /// Set device information in metadata
@@ -185,7 +192,7 @@ impl RecordingSaver {
             None => Ok(()),
         };
         let saver = self.incremental_saver.clone();
-        let notify = self.warn_on_failure.take();
+        let notify = self.warn_on_failure.clone();
         self.worker = Some(tokio::spawn(async move {
             let result = async {
                 init?;
@@ -549,7 +556,7 @@ mod tests {
         let folder = saver.get_meeting_folder().unwrap().clone();
         std::fs::remove_dir(folder.join(".checkpoints")).unwrap();
         let (warning, mut warnings) = mpsc::unbounded_channel();
-        saver.warn_on_failure = Some(Box::new(move |e| warning.send(e.to_owned()).unwrap()));
+        saver.warn_on_failure = Some(Arc::new(move |e: &str| warning.send(e.to_owned()).unwrap()));
         let sender = saver.start_accumulation(true);
         sender
             .send(AudioChunk {
