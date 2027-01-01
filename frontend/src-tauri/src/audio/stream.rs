@@ -456,6 +456,8 @@ mod tests {
     /// Ignored by default: it needs an input device and microphone permission, so it
     /// cannot run in CI. Run it on each platform after touching the cpal version:
     /// `cargo test -p conversationaly --lib cpal_capture -- --ignored --nocapture`
+    /// On Windows that also runs the loopback test in devices/platform/windows.rs,
+    /// which needs something audibly playing.
     ///
     /// Everything here is something the compiler could not have caught. Device names
     /// now come from `description()` rather than the removed `name()`; enumeration and
