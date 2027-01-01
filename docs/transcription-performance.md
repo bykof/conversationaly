@@ -93,3 +93,23 @@ above 0.25 and below 1.0, so no gain was applied.
 At −40 dB, deletions fell from 294 to 12. At −20 dB, deletions fell from
 13 to 11 but substitutions and insertions rose. The benefit was concentrated
 in very quiet speech. Digital attenuation does not simulate added room noise.
+
+### Silero v4 and v6
+
+silero-rs moved from the Silero v4 model to v6. The tables above were measured
+with v4. The rows below use the same clips, grouping, scoring and GigaAM model.
+The noisy rows add pink noise 5 dB below the speech and show the mean of five
+noise samples.
+
+| Arrangement | v4 | v6 |
+| --- | ---: | ---: |
+| Groups of eight, live | 51 (4.43%) | 57 (4.96%) |
+| Groups of eight, file | 52 (4.52%) | 48 (4.17%) |
+| Single file with pauses | 49 (4.26%) | 48 (4.17%) |
+| Groups of eight, live, noise | 148 (12.87%) | 135 (11.76%) |
+| Groups of eight, file, noise | 110 (9.57%) | 119 (10.38%) |
+
+Neither version wins on word errors. v6 is much better at leaving out noise:
+in a 61 s conversation of synthetic voices with noise at 5 to 20 dB, typing or
+a very quiet voice, v4 passed 17–40% of the silence between sentences on to the
+speech model and v6 less than 1%.

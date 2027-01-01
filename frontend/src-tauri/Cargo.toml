@@ -95,7 +95,7 @@ nnnoiseless = "0.5"
 # NOTE: transcribe-cpp is declared in platform-specific sections below
 # to ensure correct GPU features are enabled per platform
 futures-util = "0.3"
-silero_rs = { git = "https://github.com/emotechlab/silero-rs", rev = "26a6460", package = "silero" }
+silero_rs = { git = "https://github.com/emotechlab/silero-rs", rev = "d169126ad412", package = "silero" }
 
 # Async
 tokio = { version = "1.32.0", features = ["full", "tracing"] }

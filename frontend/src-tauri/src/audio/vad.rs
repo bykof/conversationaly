@@ -12,7 +12,7 @@ pub struct SpeechSegment {
     pub confidence: f32,
 }
 
-/// Processes audio in 30ms chunks but returns complete speech segments
+/// Processes audio in 32ms chunks but returns complete speech segments
 pub struct ContinuousVadProcessor {
     session: VadSession,
     max_segment_samples: usize,
@@ -27,7 +27,7 @@ pub struct ContinuousVadProcessor {
     mid_utterance_cut: bool,
 }
 
-const FRAME_SAMPLES: usize = 480; // Silero takes 30ms at 16 kHz.
+const FRAME_SAMPLES: usize = 512; // Silero takes 32ms at 16 kHz.
 // Release live phrases sooner. Files can bridge longer pauses for more context.
 pub(crate) const LIVE_REDEMPTION_MS: u32 = 1_200;
 pub(crate) const FILE_REDEMPTION_MS: u32 = 2_000;
@@ -125,7 +125,7 @@ impl ContinuousVadProcessor {
 
         // Carry the sub-frame remainder into the final segment rather than
         // zero-padding it up to a frame and running Silero on it. Padding
-        // injected up to 30ms of manufactured silence into the emitted audio
+        // injected up to 32ms of manufactured silence into the emitted audio
         // and pushed processed_samples (and so every timestamp after it) past
         // the real end of the recording. Silero's verdict on a partial frame is
         // worth nothing here anyway — we are force-ending regardless.
@@ -386,38 +386,38 @@ where
 mod tests {
     use super::*;
 
-    /// Generate synthetic speech-like audio with alternating speech/silence
+    /// Five seconds of a voice-like sound, then five of silence, repeated.
+    /// The voice is a 120 Hz buzz shaped by the resonances of "a", "i" and "u",
+    /// four syllables a second. Silero does not take plain tones for speech.
     fn generate_test_audio_with_speech(duration_seconds: f32, sample_rate: u32) -> Vec<f32> {
+        const FORMANTS: [[f32; 3]; 3] = [
+            [700.0, 1200.0, 2500.0],
+            [300.0, 2300.0, 3000.0],
+            [300.0, 800.0, 2300.0],
+        ];
+        let cycle: Vec<f32> = (0..10 * sample_rate)
+            .map(|i| {
+                let time = i as f32 / sample_rate as f32;
+                if time >= 5.0 {
+                    return 0.0;
+                }
+                let syllable = time * 4.0;
+                let formants = FORMANTS[syllable as usize % 3];
+                let voice: f32 = (1..30)
+                    .map(|k| {
+                        let freq = 120.0 * k as f32;
+                        let gain: f32 = formants
+                            .iter()
+                            .map(|f| 1.0 / (1.0 + ((freq - f) / 80.0).powi(2)))
+                            .sum();
+                        gain * (std::f32::consts::TAU * freq * time).sin()
+                    })
+                    .sum();
+                0.2 * (std::f32::consts::PI * syllable.fract()).sin() * voice
+            })
+            .collect();
         let total_samples = (duration_seconds * sample_rate as f32) as usize;
-        let mut samples = vec![0.0f32; total_samples];
-
-        // Create speech-like patterns: bursts of sine waves with varying amplitude
-        // Speech every 10 seconds for 5 seconds
-        let speech_interval = 10.0; // seconds between speech starts
-        let speech_duration = 5.0;  // seconds of speech
-
-        for i in 0..total_samples {
-            let time = i as f32 / sample_rate as f32;
-            let cycle_time = time % speech_interval;
-
-            // Speech occurs in the first `speech_duration` seconds of each cycle
-            if cycle_time < speech_duration {
-                // Generate speech-like signal: multiple frequencies with amplitude modulation
-                let freq1 = 200.0 + (time * 50.0).sin() * 100.0; // Varying fundamental
-                let freq2 = freq1 * 2.0; // Harmonic
-                let freq3 = freq1 * 3.0; // Another harmonic
-
-                let amplitude = 0.3 + 0.1 * (time * 5.0).sin(); // Amplitude modulation
-                samples[i] = amplitude * (
-                    0.5 * (2.0 * std::f32::consts::PI * freq1 * time).sin() +
-                    0.3 * (2.0 * std::f32::consts::PI * freq2 * time).sin() +
-                    0.2 * (2.0 * std::f32::consts::PI * freq3 * time).sin()
-                );
-            }
-            // else: silence (already 0.0)
-        }
-
-        samples
+        cycle.into_iter().cycle().take(total_samples).collect()
     }
 
     #[test]
@@ -613,7 +613,7 @@ mod tests {
             let mut vad = ContinuousVadProcessor::new(16000, wait).unwrap();
             for (i, chunk) in audio.chunks(FRAME_SAMPLES).enumerate() {
                 if let Some(segment) = vad.process_audio(chunk).unwrap().pop() {
-                    return (i * 30, segment);
+                    return (i * FRAME_SAMPLES / 16, segment);
                 }
             }
             panic!("expected a completed phrase before flush");
