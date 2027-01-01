@@ -192,46 +192,16 @@ pub fn get_windows_device(audio_device: &AudioDevice) -> Result<(cpal::Device, c
                     if name == base_name || name.contains(base_name) {
                         // info!("Found matching output device: {}", name);
 
-                        // For output devices, we want to use them in loopback mode
-                        if let Ok(supported_configs) = device.supported_output_configs() {
-                            let configs: Vec<_> = supported_configs.collect();
-                            if configs.is_empty() {
-                                warn!("No supported output configurations found for device: {}", name);
-                            } else {
-                                // info!("Found {} supported output configurations", configs.len());
-
-                                // Try to find a config that supports f32 format with 2 channels (stereo)
-                                for config in &configs {
-                                    if config.sample_format() == cpal::SampleFormat::F32 && config.channels() == 2 {
-                                        let config = config.with_max_sample_rate();
-                                        info!("Using stereo F32 output config: {:?}", config);
-                                        return Ok((device, config));
-                                    }
-                                }
-
-                                // Then try any F32 format
-                                for config in &configs {
-                                    if config.sample_format() == cpal::SampleFormat::F32 {
-                                        let config = config.with_max_sample_rate();
-                                        // info!("Using F32 output config: {:?}", config);
-                                        return Ok((device, config));
-                                    }
-                                }
-
-                                // Finally, use the first available config
-                                let config = configs[0].with_max_sample_rate();
-                                // info!("Using fallback output config: {:?}", config);
-                                return Ok((device, config));
-                            }
-                        } else {
-                            warn!("Could not enumerate supported configurations for device: {}", name);
-                        }
-
-                        // If we couldn't get supported configs, try default
-                        if let Ok(default_config) = device.default_output_config() {
-                            // info!("Using default output config: {:?}", default_config);
-                            return Ok((device, default_config));
-                        }
+                        // WASAPI loopback is a capture stream on a render endpoint.
+                        // CPAL's supported_output_configs() includes formats accepted
+                        // for playback via automatic conversion, not necessarily
+                        // formats accepted by loopback capture. Use the shared mix
+                        // format returned by GetMixFormat instead.
+                        let config = device.default_output_config().map_err(|e| {
+                            anyhow!("Failed to get WASAPI loopback mix format for {}: {}", name, e)
+                        })?;
+                        info!("Using WASAPI loopback mix format: {:?}", config);
+                        return Ok((device, config));
                     }
                 }
             }
@@ -241,17 +211,64 @@ pub fn get_windows_device(audio_device: &AudioDevice) -> Result<(cpal::Device, c
             if let Some(default_device) = wasapi_host.default_output_device() {
                 if let Ok(name) = device_name(&default_device) {
                     info!("Using default output device: {}", name);
-                    if let Ok(config) = default_device.default_output_config() {
-                        return Ok((default_device, config));
-                    } else if let Ok(supported_configs) = default_device.supported_output_configs() {
-                        if let Some(config) = supported_configs.into_iter().next() {
-                            return Ok((default_device, config.with_max_sample_rate()));
-                        }
-                    }
+                    let config = default_device.default_output_config().map_err(|e| {
+                        anyhow!("Failed to get WASAPI loopback mix format for {}: {}", name, e)
+                    })?;
+                    info!("Using WASAPI loopback mix format: {:?}", config);
+                    return Ok((default_device, config));
                 }
             }
         }
     }
 
     Err(anyhow!("Device not found or no compatible configuration available: {}", audio_device.name))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cpal::traits::StreamTrait;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
+
+    /// Requires real Windows audio hardware. Start an audible recording/video
+    /// on the default output before running. Repeat with each affected device.
+    #[test]
+    #[ignore = "requires live Windows WASAPI output"]
+    fn wasapi_loopback_uses_mix_format_and_captures() {
+        let host = cpal::host_from_id(cpal::HostId::Wasapi).unwrap();
+        let endpoint = host.default_output_device().expect("no default output device");
+        let name = device_name(&endpoint).expect("no output device name");
+        let requested = AudioDevice::new(name.clone(), DeviceType::Output);
+        let expected = endpoint.default_output_config().expect("no WASAPI mix format");
+
+        let (device, actual) = get_windows_device(&requested).expect("output lookup failed");
+        assert_eq!(device_name(&device).unwrap(), name, "wrong output endpoint");
+        println!("expected mix: {:?}; selected: {:?}", expected, actual);
+        assert_eq!(actual.sample_rate(), expected.sample_rate(), "incorrect loopback sample rate");
+        assert_eq!(actual.channels(), expected.channels(), "incorrect loopback channel count");
+        assert_eq!(actual.sample_format(), expected.sample_format(), "incorrect loopback sample format");
+
+        let samples = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&samples);
+        let stream = device
+            .build_input_stream_raw(
+                actual.config(),
+                actual.sample_format(),
+                move |data, _| {
+                    counter.fetch_add(data.len(), Ordering::Relaxed);
+                },
+                |err| eprintln!("loopback callback error: {err}"),
+                None,
+            )
+            .expect("WASAPI loopback initialization failed");
+        stream.play().expect("WASAPI loopback start failed");
+        std::thread::sleep(Duration::from_secs(3));
+        drop(stream);
+        let captured = samples.load(Ordering::Relaxed);
+        println!("captured {captured} samples");
+        assert!(captured > 0, "no samples received from the output endpoint");
+    }
 }
