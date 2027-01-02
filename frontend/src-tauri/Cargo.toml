@@ -55,7 +55,7 @@ openmp = ["transcribe-cpp/openmp"] # OpenMP parallel processing
 tauri-build = { version = "2.3.0", features = [] }
 reqwest = { version = "0.13", features = ["blocking", "multipart", "json", "stream"] }
 which = "8.0"
-zip = "8.6"           # ZIP extraction (Windows, macOS)
+zip = "9.10"          # ZIP extraction (Windows, macOS)
 tar = "0.4"           # TAR extraction (Linux)
 xz2 = "0.1"           # XZ decompression (Linux)
 
@@ -95,7 +95,7 @@ nnnoiseless = "0.5"
 # NOTE: transcribe-cpp is declared in platform-specific sections below
 # to ensure correct GPU features are enabled per platform
 futures-util = "0.3"
-silero_rs = { git = "https://github.com/emotechlab/silero-rs", rev = "26a6460", package = "silero" }
+silero_rs = { git = "https://github.com/emotechlab/silero-rs", rev = "d169126ad412", package = "silero" }
 
 # Async
 tokio = { version = "1.32.0", features = ["full", "tracing"] }
@@ -104,7 +104,7 @@ tokio-util = "0.7"  # Utilities for tokio including CancellationToken
 reqwest = { version = "0.13", features = ["blocking", "multipart", "json", "stream"] }
 
 # Directories
-dirs = "6.0"
+dirs = "7.0"
 
 
 lazy_static = { version = "1.4.0" }
@@ -113,7 +113,7 @@ regex = "1.11.0"
 symphonia = { version = "0.6", features = ["aac", "isomp4", "mp3", "flac", "ogg", "vorbis", "pcm", "wav", "opt-simd"] }
 rayon = "1.10"
 rubato = "5.0"
-ringbuf = "0.5"
+ringbuf = "0.6"
 tempfile = "3.3.0"
 whatlang = "0.18"
 
@@ -145,7 +145,8 @@ once_cell = "1.17.1"
 anyhow = "1.0"
 time = { version = "0.3", features = ["formatting"] }
 reqwest = { version = "0.13", features = ["multipart", "json"] }
-cidre = { git = "https://github.com/yury/cidre", rev = "a9587fa", features = ["av", "core_audio"] }
+# The default features link Swift libraries that the app then cannot find when it starts.
+cidre = { git = "https://github.com/yury/cidre", rev = "8972011", default-features = false, features = ["app", "blocks", "core_audio", "macos_14_2"] }
 futures-channel = "0.3.31"
 
 # transcribe.cpp — replaces whisper-rs + ort. `metal` is its default feature.

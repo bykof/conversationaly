@@ -13,7 +13,7 @@ use llama_cpp_2::context::params::LlamaContextParams;
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::params::LlamaModelParams;
-use llama_cpp_2::model::{AddBos, LlamaModel};
+use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::mtmd::{MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputText};
 use serde::{Deserialize, Serialize};
 
@@ -476,6 +476,7 @@ impl ModelState {
     ) -> Result<String> {
         let start_time = Instant::now();
         let model = self.model.as_ref().context("Model not loaded")?;
+        let vocab = model.vocab();
 
         let threads = default_threads();
 
@@ -503,7 +504,7 @@ impl ModelState {
             Some(samples) => {
                 let mtmd = self
                     .mtmd
-                    .as_ref()
+                    .as_mut()
                     .context("audio was sent but no projector is loaded (mmproj_path missing)")?;
                 if !mtmd.support_audio() {
                     bail!("the loaded projector has no audio encoder");
@@ -530,13 +531,11 @@ impl ModelState {
                 );
 
                 chunks
-                    .eval_chunks(mtmd, &ctx, 0, 0, self.context_size as i32, true)
+                    .eval_chunks(mtmd, &mut ctx, 0, 0, self.context_size as i32, true)
                     .map_err(|e| anyhow!("failed to evaluate audio prompt: {e}"))?
             }
             None => {
-                let tokens_list = model
-                    .str_to_token(&prompt, AddBos::Always)
-                    .with_context(|| "failed to tokenize prompt")?;
+                let tokens_list = vocab.tokenize(prompt.as_bytes(), true, true);
 
                 eprintln!("📝 Tokenized prompt: {} tokens", tokens_list.len());
 
@@ -570,6 +569,7 @@ impl ModelState {
             if sampling.uses_penalties() {
                 LlamaSampler::chain_simple([
                     LlamaSampler::penalties(
+                        model.n_vocab(),
                         sampling.penalty_last_n,
                         sampling.repeat_penalty,
                         sampling.frequency_penalty,
@@ -583,6 +583,7 @@ impl ModelState {
         } else if sampling.uses_penalties() {
             LlamaSampler::chain_simple([
                 LlamaSampler::penalties(
+                    model.n_vocab(),
                     sampling.penalty_last_n,
                     sampling.repeat_penalty,
                     sampling.frequency_penalty,
@@ -613,7 +614,7 @@ impl ModelState {
             let token = sampler.as_mut().sample(&ctx, batch.n_tokens() - 1);
             sampler.as_mut().accept(token);
 
-            if model.is_eog_token(token) {
+            if vocab.is_eog(token) {
                 eprintln!(
                     "✓ End-of-generation token reached (generated {} chars)",
                     output.len()
@@ -621,20 +622,14 @@ impl ModelState {
                 break;
             }
 
-            let output_bytes = match model.token_to_piece_bytes(token, 32, true, None) {
-                Err(llama_cpp_2::TokenToStringError::InsufficientBufferSpace(size)) => {
-                    let required_size: usize = size
-                        .checked_neg()
-                        .context("Invalid token piece buffer size")?
-                        .try_into()
-                        .context("Invalid token piece buffer size")?;
-                    model.token_to_piece_bytes(token, required_size, true, None)
-                }
-                result => result,
-            }
-            .context("Failed to convert token to bytes")?;
+            let output_bytes = vocab.token_to_piece(token, true, None);
 
-            let mut token_text = String::with_capacity(32);
+            // decode_to_string never grows the string, it drops what does not fit.
+            let mut token_text = String::with_capacity(
+                decoder
+                    .max_utf8_buffer_length(output_bytes.len())
+                    .context("Token is too long to decode")?,
+            );
             let _ = decoder.decode_to_string(&output_bytes, &mut token_text, false);
             output.push_str(&token_text);
 

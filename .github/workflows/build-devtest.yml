@@ -30,7 +30,7 @@ jobs:
     permissions:
       contents: write
     env:
-      VULKAN_VERSION: 1.4.357.0
+      VULKAN_VERSION: 1.4.370.0
       # Portable x86 floor — see the comment in build.yml.
       TRANSCRIBE_CMAKE_ARGS: ${{ !contains(matrix.platform, 'macos') && '-DGGML_NATIVE=OFF' || '' }}
     strategy:
@@ -56,7 +56,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -69,15 +69,15 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
-          version: 11
+          version: 12
           run_install: false
 
       - name: Setup Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
 
       - name: Get pnpm store directory
         shell: bash
@@ -85,7 +85,7 @@ jobs:
           echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
 
       - name: Setup pnpm cache
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ${{ env.STORE_PATH }}
           key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
@@ -188,7 +188,7 @@ jobs:
       # Windows signing setup
       - name: Setup DigiCert KeyLocker
         if: contains(matrix.platform, 'windows') && github.event.inputs.sign-build == 'true'
-        uses: digicert/ssm-code-signing@v1.1.1
+        uses: digicert/ssm-code-signing@v1.2.1
 
       - name: Setup DigiCert Environment
         if: contains(matrix.platform, 'windows') && github.event.inputs.sign-build == 'true'
@@ -383,7 +383,7 @@ jobs:
       # Build step (with code signing)
       - name: Build Tauri app (with code signing)
         if: github.event.inputs.sign-build == 'true'
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # macOS platform code signing
@@ -407,7 +407,7 @@ jobs:
       # Build step (without code signing - updater signing only)
       - name: Build Tauri app (unsigned)
         if: github.event.inputs.sign-build != 'true'
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Tauri updater signing (ALWAYS enabled for .sig files)
@@ -477,7 +477,7 @@ jobs:
       # Upload artifacts
       - name: Upload artifacts
         if: github.event.inputs.upload-artifacts == 'true'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: conversationaly-devtest-${{ matrix.platform-name }}-${{ matrix.target }}-${{ steps.get-version.outputs.version }}
           path: |

@@ -10,6 +10,10 @@
    design system did not have to be rewritten as CSS @theme to move versions. */
 @config "../../tailwind.config.js";
 
+/* BlockNote's menus use Tailwind classes that appear only in its own package.
+   Without this line they have no background. */
+@source "../../node_modules/@blocknote/shadcn";
+
 /* ===========================================================================
    Conversationaly — token layer
    Source of truth for the visual system. See /DESIGN.md.
@@ -421,7 +425,6 @@
   max-width: none !important;
   overflow: visible !important;
   background: transparent !important;
-  font-family: var(--font-serif), ui-serif, Georgia, serif !important;
 }
 
 /* BlockNote ships a 54px gutter on both sides. The left one is real estate —
@@ -431,25 +434,28 @@
    of its own, so the summary now runs the full width of its pane. */
 .bn-editor {
   padding-inline: 3.375rem 1.5rem !important;
+  font-family: var(--font-serif), ui-serif, Georgia, serif !important;
 }
 
-.bn-container {
-  --bn-colors-editor-background: transparent;
-  --bn-colors-editor-text: oklch(var(--ink));
-  --bn-colors-menu-background: oklch(var(--elevated));
-  --bn-colors-menu-text: oklch(var(--ink));
-  --bn-colors-tooltip-background: oklch(var(--elevated));
-  --bn-colors-tooltip-text: oklch(var(--ink));
-  --bn-colors-hovered-background: oklch(var(--sunken));
-  --bn-colors-hovered-text: oklch(var(--ink));
-  --bn-colors-selected-background: oklch(var(--brand-soft));
-  --bn-colors-selected-text: oklch(var(--brand-soft-ink));
-  --bn-colors-disabled-background: oklch(var(--sunken));
-  --bn-colors-disabled-text: oklch(var(--ink-faint));
-  --bn-colors-border: oklch(var(--border-c));
-  --bn-colors-side-menu: oklch(var(--ink-faint));
-  --bn-font-family: var(--font-serif), ui-serif, Georgia, serif;
-  --bn-border-radius: var(--r-md);
+/* BlockNote's stylesheet loads after this one and sets its defaults on
+   `.bn-root`. Without the attribute selector they win, and dark mode gets
+   BlockNote's dark gray text. */
+.bn-root[data-color-scheme] {
+  --bn-background-color-editor: transparent;
+  --bn-text-color-primary: oklch(var(--ink));
+  --bn-background-color-menu: oklch(var(--elevated));
+  --bn-text-color-menu: oklch(var(--ink));
+  --bn-background-color-tooltip: oklch(var(--elevated));
+  --bn-text-color-tooltip: oklch(var(--ink));
+  --bn-background-color-hovered: oklch(var(--sunken));
+  --bn-text-color-hovered: oklch(var(--ink));
+  --bn-background-color-selected: oklch(var(--brand-soft));
+  --bn-text-color-selected: oklch(var(--brand-soft-ink));
+  --bn-background-color-disabled: oklch(var(--sunken));
+  --bn-text-color-disabled: oklch(var(--ink-faint));
+  --bn-border-color: oklch(var(--border-c));
+  --bn-side-menu-icon-color: oklch(var(--ink-faint));
+  --bn-radius-medium: var(--r-md);
 }
 
 .ProseMirror {

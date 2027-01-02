@@ -14,13 +14,13 @@ A modern desktop application for recording, transcribing, and analyzing meetings
 ## Prerequisites
 
 ### For macOS:
-- Node.js (v18 or later)
+- Node.js (v20.9 or later)
 - Rust (latest stable)
 - pnpm (v8 or later)
 - [Xcode Command Line Tools](https://developer.apple.com/download/all/?q=xcode)
 
 ### For Windows:
-- Node.js (v18 or later)
+- Node.js (v20.9 or later)
 - Rust (latest stable)
 - pnpm (v8 or later)
 - Visual Studio Build Tools with C++ development tools
