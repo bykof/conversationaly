@@ -30,7 +30,7 @@ jobs:
     permissions:
       contents: write
     env:
-      VULKAN_VERSION: 1.4.357.0
+      VULKAN_VERSION: 1.4.370.0
       # Portable x86 floor — see the comment in build.yml.
       TRANSCRIBE_CMAKE_ARGS: ${{ !contains(matrix.platform, 'macos') && '-DGGML_NATIVE=OFF' || '' }}
     strategy:
@@ -71,13 +71,13 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
-          version: 11
+          version: 12
           run_install: false
 
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
 
       - name: Get pnpm store directory
         shell: bash
@@ -383,7 +383,7 @@ jobs:
       # Build step (with code signing)
       - name: Build Tauri app (with code signing)
         if: github.event.inputs.sign-build == 'true'
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # macOS platform code signing
@@ -407,7 +407,7 @@ jobs:
       # Build step (without code signing - updater signing only)
       - name: Build Tauri app (unsigned)
         if: github.event.inputs.sign-build != 'true'
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Tauri updater signing (ALWAYS enabled for .sig files)

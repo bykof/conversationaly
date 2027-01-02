@@ -50,7 +50,7 @@ jobs:
       contents: write
     runs-on: ${{ inputs.platform }}
     env:
-      VULKAN_VERSION: 1.4.357.0
+      VULKAN_VERSION: 1.4.370.0
       # x86: never let the runner's CPU decide the shipped ISA. ggml defaults
       # GGML_NATIVE=ON, and on MSVC that pulls in FindSIMD.cmake, which *runs* AVX
       # probes on the build machine — a GitHub Xeon has AVX-512, so /arch:AVX512 is
@@ -91,13 +91,13 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
-          version: 11
+          version: 12
           run_install: false
 
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
 
       - name: Get pnpm store directory
         shell: bash
@@ -603,7 +603,7 @@ jobs:
 
       - name: Build with Tauri
         id: tauri-build
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # APPLE_* come from the Verify certificate step via GITHUB_ENV, and only when

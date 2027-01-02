@@ -43,7 +43,7 @@ jobs:
     permissions:
       contents: write
     env:
-      VULKAN_VERSION: 1.4.357.0
+      VULKAN_VERSION: 1.4.370.0
       # Portable x86 floor — see the comment in build.yml.
       TRANSCRIBE_CMAKE_ARGS: -DGGML_NATIVE=OFF
 
@@ -478,13 +478,13 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
-          version: 11
+          version: 12
           run_install: false
 
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
 
       - name: Get pnpm store directory
         shell: bash
@@ -678,7 +678,7 @@ jobs:
           key: ${{ runner.os }}-ffmpeg-${{ hashFiles('frontend/src-tauri/build.rs', 'frontend/src-tauri/build/ffmpeg.rs') }}
 
       - name: Build Tauri app
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Tauri updater signing (ALWAYS enabled for .sig files)
