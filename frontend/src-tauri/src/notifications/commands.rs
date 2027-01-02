@@ -445,8 +445,8 @@ pub async fn show_transcription_complete_notification(
 }
 
 /// Show system error notification (internal use)
-pub async fn show_system_error_notification(
-    manager_state: &NotificationManagerState<Wry>,
+pub async fn show_system_error_notification<R: Runtime>(
+    manager_state: &NotificationManagerState<R>,
     error: String,
 ) -> Result<()> {
     let manager_lock = manager_state.read().await;

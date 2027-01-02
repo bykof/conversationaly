@@ -67,22 +67,6 @@ impl AudioError {
             AudioError::SampleRateUnsupported => false,
         }
     }
-
-    /// Get user-friendly error message
-    pub fn user_message(&self) -> &'static str {
-        match self {
-            AudioError::DeviceDisconnected => "Audio device was disconnected",
-            AudioError::StreamFailed => "Audio stream encountered an error",
-            AudioError::ProcessingFailed => "Audio processing failed",
-            AudioError::TranscriptionFailed => "Speech transcription failed",
-            AudioError::ChannelClosed => "Audio channel was closed unexpectedly",
-            AudioError::InitializationFailed => "Failed to initialize audio system",
-            AudioError::ConfigurationError => "Audio configuration error",
-            AudioError::PermissionDenied => "Microphone permission denied",
-            AudioError::BufferOverflow => "Audio buffer overflow",
-            AudioError::SampleRateUnsupported => "Audio sample rate not supported",
-        }
-    }
 }
 
 /// Recording statistics
@@ -116,7 +100,7 @@ pub struct RecordingState {
     error_count: AtomicU32,
     recoverable_error_count: AtomicU32,
     last_error: Mutex<Option<AudioError>>,
-    error_callback: Mutex<Option<Box<dyn Fn(&AudioError) + Send + Sync>>>,
+    error_callback: Mutex<Option<Box<dyn Fn(&str) + Send + Sync>>>,
 
     // Statistics
     stats: Mutex<RecordingStats>,
@@ -347,14 +331,18 @@ impl RecordingState {
     }
 
     // Error handling
+
+    /// `callback` gets what an error means for the recording, in words for the user.
     pub fn set_error_callback<F>(&self, callback: F)
     where
-        F: Fn(&AudioError) + Send + Sync + 'static,
+        F: Fn(&str) + Send + Sync + 'static,
     {
         *self.error_callback.lock().unwrap() = Some(Box::new(callback));
     }
 
-    pub fn report_error(&self, error: AudioError) {
+    /// `device` is the name of the device whose audio was lost.
+    pub fn report_error(&self, error: AudioError, device: &str) {
+        let was_recording = self.is_recording();
         let count = self.error_count.fetch_add(1, Ordering::SeqCst) + 1;
 
         // Track recoverable vs non-recoverable errors separately
@@ -373,11 +361,17 @@ impl RecordingState {
             self.stop_recording();
         }
 
-        *self.last_error.lock().unwrap() = Some(error.clone());
+        *self.last_error.lock().unwrap() = Some(error);
 
-        // Call error callback if set
-        if let Some(callback) = self.error_callback.lock().unwrap().as_ref() {
-            callback(&error);
+        // A stream that fails once the recording is over, such as while closing, loses nothing.
+        if was_recording {
+            if let Some(callback) = self.error_callback.lock().unwrap().as_ref() {
+                callback(&if self.is_recording() {
+                    format!("Lost audio from '{device}'. To keep recording it, stop and start a new recording.")
+                } else {
+                    format!("Nothing is being recorded anymore because of a problem with '{device}'. Press Stop to save what was recorded so far.")
+                });
+            }
         }
 
         // Fallback: stop recording after too many total errors
