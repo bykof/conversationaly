@@ -891,7 +891,7 @@ impl AudioCapture {
             } else {
                 AudioError::ProcessingFailed
             };
-            self.state.report_error(error);
+            self.state.report_error(error, &self.device.name);
         } else {
             debug!("Sent audio chunk {} ({} samples)", chunk_id, data.len());
         }
@@ -928,7 +928,7 @@ impl AudioCapture {
         };
 
         error!("Audio stream error for {}: {}", self.device.name, error);
-        self.state.report_error(audio_error);
+        self.state.report_error(audio_error, &self.device.name);
     }
 }
 

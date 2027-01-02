@@ -312,12 +312,6 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     });
     manager.configure_meeting(effective_meeting_name, app.clone());
 
-    // Set up error callback
-    let app_for_error = app.clone();
-    manager.set_error_callback(move |error| {
-        let _ = app_for_error.emit("recording-error", error.user_message());
-    });
-
     // Start recording with resolved devices (replaces start_recording_with_defaults_and_auto_save call)
     let transcription_receiver = manager
         .start_recording(Some(Arc::new(mic_device)), system_device.map(Arc::new), auto_save)
@@ -502,12 +496,6 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         )
     });
     manager.configure_meeting(effective_meeting_name, app.clone());
-
-    // Set up error callback
-    let app_for_error = app.clone();
-    manager.set_error_callback(move |error| {
-        let _ = app_for_error.emit("recording-error", error.user_message());
-    });
 
     // Start recording with specified devices and auto_save setting
     let transcription_receiver = manager

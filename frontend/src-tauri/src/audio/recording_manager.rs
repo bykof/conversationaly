@@ -149,6 +149,16 @@ impl RecordingManager {
         // was guarding against is unreachable by the time we get here. It was
         // 50ms of the meeting, every meeting.
 
+        // A broken device can report the same problem many times over. That is one warning.
+        if let Some(warn) = self.recording_saver.warn_on_failure.clone() {
+            let last = std::sync::Mutex::new(String::new());
+            self.state.set_error_callback(move |message| {
+                if std::mem::replace(&mut *last.lock().unwrap(), message.to_owned()) != message {
+                    warn(message);
+                }
+            });
+        }
+
         // Start audio streams - they send RAW unmixed chunks to pipeline for mixing
         // Pipeline handles mixing and distribution to both recording and transcription
         let streams_started = Instant::now();
@@ -435,14 +445,6 @@ impl RecordingManager {
         self.stream_manager.active_stream_count()
     }
 
-    /// Set error callback for handling errors
-    pub fn set_error_callback<F>(&self, callback: F)
-    where
-        F: Fn(&super::recording_state::AudioError) + Send + Sync + 'static,
-    {
-        self.state.set_error_callback(callback);
-    }
-
     /// Check if there's a fatal error
     pub fn has_fatal_error(&self) -> bool {
         self.state.has_fatal_error()
@@ -636,6 +638,7 @@ impl Drop for RecordingManager {
 #[cfg(test)]
 mod tests {
     use super::super::devices::DeviceType;
+    use super::super::recording_state::AudioError;
     use super::*;
 
     #[tokio::test]
@@ -658,5 +661,33 @@ mod tests {
         manager.state.set_system_device(speakers.clone()); // what start_streams does on success
         manager.warn_if_system_audio_missing(Some(&speakers));
         assert!(warnings.try_recv().is_err(), "system audio is being recorded");
+    }
+
+    #[tokio::test]
+    async fn warns_when_a_device_fails_and_when_that_ends_the_recording() {
+        let (warning, mut warnings) = mpsc::unbounded_channel();
+        let mut manager = RecordingManager::new();
+        manager.recording_saver.warn_on_failure =
+            Some(Arc::new(move |m: &str| warning.send(m.to_owned()).unwrap()));
+        // Without a device this fails, but only once it gets to opening the streams.
+        manager.start_recording(None, None, false).await.unwrap_err();
+
+        for _ in 0..3 {
+            manager.state.report_error(AudioError::DeviceDisconnected, "Headset");
+        }
+        let message = warnings.try_recv().expect("user was not told");
+        assert!(message.contains("Headset"), "{message}");
+        assert!(warnings.try_recv().is_err(), "one problem is one warning");
+        assert!(manager.is_recording(), "the other device is still recorded");
+
+        for _ in 0..7 {
+            manager.state.report_error(AudioError::ProcessingFailed, "Headset");
+        }
+        assert!(!manager.is_recording());
+        let message = warnings.try_recv().expect("user was not told that the recording ended");
+        assert!(message.contains("Nothing is being recorded"), "{message}");
+
+        manager.state.report_error(AudioError::StreamFailed, "Speakers");
+        assert!(warnings.try_recv().is_err(), "a stream that closes after the end is no news");
     }
 }

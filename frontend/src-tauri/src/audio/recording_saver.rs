@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::Mutex as AsyncMutex;
 use anyhow::Result;
 use log::{info, warn, error};
-use tauri::{AppHandle, Runtime, Emitter};
+use tauri::{AppHandle, Runtime, Emitter, Manager, UserAttentionType};
 use tokio::sync::mpsc;
 use serde::{Serialize, Deserialize};
 use std::path::PathBuf;
@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use super::recording_state::AudioChunk;
 use super::audio_processing::create_meeting_folder;
 use super::incremental_saver::IncrementalAudioSaver;
+use crate::notifications::commands::{show_system_error_notification, NotificationManagerState};
 
 /// Structured transcript segment for JSON export
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -91,6 +92,19 @@ impl RecordingSaver {
         self.meeting_name = Some(name);
         self.warn_on_failure = Some(Arc::new(move |message: &str| {
             let _ = app.emit("recording-save-warning", message);
+
+            // During a call the window is usually covered or closed, where nobody sees that.
+            // macOS shows notifications only to users who allowed them, hence the Dock icon.
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.request_user_attention(Some(UserAttentionType::Critical));
+            }
+            let (app, message) = (app.clone(), message.to_owned());
+            tauri::async_runtime::spawn(async move {
+                let notifications = app.state::<NotificationManagerState<R>>();
+                if let Err(e) = show_system_error_notification(&notifications, message).await {
+                    warn!("Could not show the recording warning as a notification: {e}");
+                }
+            });
         }));
     }
 
