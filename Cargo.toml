@@ -9,6 +9,7 @@ members = [
 [workspace.package]
 edition = "2021"
 # cargo-platform, which Tauri pulls in, requires Rust 1.97.
+# macOS needs 1.100 because of cidre. Windows builds are pinned to 1.97.1.
 rust-version = "1.97"
 
 # Shared dependencies that can be inherited by workspace members

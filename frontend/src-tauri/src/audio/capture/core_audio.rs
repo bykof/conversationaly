@@ -174,9 +174,11 @@ impl CoreAudioCapture {
             // produced a correct recording or a drifting one at random.
 
             // Try to get audio data from the buffer list
-            if let Some(view) =
+            // SAFETY: Core Audio keeps `input_data` valid until this callback
+            // returns, and `view` is dropped before that.
+            if let Some(view) = unsafe {
                 av::AudioPcmBuf::with_buf_list_no_copy(&ctx.format, input_data, None)
-            {
+            } {
                 if let Some(data) = view.data_f32_at(0) {
                     process_audio_data(ctx, data);
                 }
