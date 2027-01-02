@@ -18,6 +18,7 @@ use super::{
     default_input_device,   // Get default microphone
     default_output_device,  // Get default system audio
     RecordingManager,
+    AudioDevice,
     DeviceEvent,
     DeviceMonitorType
 };
@@ -207,6 +208,32 @@ fn log_start_timings(timings: super::recording_manager::StartTimings, validate_m
 // RECORDING COMMANDS
 // ============================================================================
 
+/// The devices to record. `None` is the "Default" entry of the device menus,
+/// which have no "off". A name that cannot be read counts as "Default" too.
+fn resolve_devices(
+    mic_name: Option<&str>,
+    system_name: Option<&str>,
+    default_mic: impl FnOnce() -> Result<AudioDevice>,
+    default_system: impl FnOnce() -> Result<AudioDevice>,
+) -> Result<(AudioDevice, Option<AudioDevice>), String> {
+    let named = |name: Option<&str>| {
+        parse_audio_device(name?)
+            .map_err(|e| warn!("Using the default instead of device {:?}: {}", name, e))
+            .ok()
+    };
+    let mic = match named(mic_name) {
+        Some(device) => device,
+        None => default_mic().map_err(|e| format!("No microphone device available: {}", e))?,
+    };
+    // Optional: a recording of only the microphone is still worth having.
+    let system = named(system_name).or_else(|| {
+        default_system()
+            .map_err(|e| warn!("No system audio device, recording only the microphone: {}", e))
+            .ok()
+    });
+    Ok((mic, system))
+}
+
 /// Start recording with default devices
 pub async fn start_recording<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     start_recording_with_meeting_name(app, None).await
@@ -266,94 +293,13 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
             }
         };
 
-    // ============================================================================
-    // MICROPHONE DEVICE RESOLUTION: Preference → Default → Error
-    // ============================================================================
-    let microphone_device = match preferred_mic_name {
-        Some(pref_name) => {
-            info!("🎤 Attempting to use preferred microphone: '{}'", pref_name);
-            match parse_audio_device(&pref_name) {
-                Ok(device) => {
-                    info!("✅ Using preferred microphone: '{}'", device.name);
-                    Some(Arc::new(device))
-                }
-                Err(e) => {
-                    warn!("⚠️ Preferred microphone '{}' not available: {}", pref_name, e);
-                    warn!("   Falling back to system default microphone...");
-                    match default_input_device() {
-                        Ok(device) => {
-                            info!("✅ Using default microphone: '{}'", device.name);
-                            Some(Arc::new(device))
-                        }
-                        Err(default_err) => {
-                            error!("❌ No microphone available (preferred and default both failed)");
-                            return Err(fail_start(&app, format!(
-                                "No microphone device available. Preferred device '{}' not found, and default microphone unavailable: {}",
-                                pref_name, default_err
-                            )));
-                        }
-                    }
-                }
-            }
-        }
-        None => {
-            info!("🎤 No microphone preference set, using system default");
-            match default_input_device() {
-                Ok(device) => {
-                    info!("✅ Using default microphone: '{}'", device.name);
-                    Some(Arc::new(device))
-                }
-                Err(e) => {
-                    error!("❌ No default microphone available");
-                    return Err(fail_start(&app, format!("No microphone device available: {}", e)));
-                }
-            }
-        }
-    };
-
-    // ============================================================================
-    // SYSTEM AUDIO DEVICE RESOLUTION: Preference → Default → None (optional)
-    // ============================================================================
-    let system_device = match preferred_system_name {
-        Some(pref_name) => {
-            info!("🔊 Attempting to use preferred system audio: '{}'", pref_name);
-            match parse_audio_device(&pref_name) {
-                Ok(device) => {
-                    info!("✅ Using preferred system audio: '{}'", device.name);
-                    Some(Arc::new(device))
-                }
-                Err(e) => {
-                    warn!("⚠️ Preferred system audio '{}' not available: {}", pref_name, e);
-                    warn!("   Falling back to system default...");
-                    match default_output_device() {
-                        Ok(device) => {
-                            info!("✅ Using default system audio: '{}'", device.name);
-                            Some(Arc::new(device))
-                        }
-                        Err(default_err) => {
-                            warn!("⚠️ No system audio available (preferred and default both failed): {}", default_err);
-                            warn!("   Recording will continue with microphone only");
-                            None // System audio is optional
-                        }
-                    }
-                }
-            }
-        }
-        None => {
-            info!("🔊 No system audio preference set, using system default");
-            match default_output_device() {
-                Ok(device) => {
-                    info!("✅ Using default system audio: '{}'", device.name);
-                    Some(Arc::new(device))
-                }
-                Err(e) => {
-                    warn!("⚠️ No default system audio available: {}", e);
-                    warn!("   Recording will continue with microphone only");
-                    None // System audio is optional
-                }
-            }
-        }
-    };
+    let (mic_device, system_device) = resolve_devices(
+        preferred_mic_name.as_deref(),
+        preferred_system_name.as_deref(),
+        default_input_device,
+        default_output_device,
+    )
+    .map_err(|e| fail_start(&app, e))?;
 
     // Always ensure a meeting name is set so incremental saver initializes
     let effective_meeting_name = meeting_name.clone().unwrap_or_else(|| {
@@ -374,7 +320,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
 
     // Start recording with resolved devices (replaces start_recording_with_defaults_and_auto_save call)
     let transcription_receiver = manager
-        .start_recording(microphone_device, system_device, auto_save)
+        .start_recording(Some(Arc::new(mic_device)), system_device.map(Arc::new), auto_save)
         .await
         .map_err(|e| fail_start(&app, format!("Failed to start recording: {}", e)))?;
     let capture_timings = manager.start_timings();
@@ -521,22 +467,13 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     }
     info!("✅ Transcription model check passed");
 
-    // Parse devices
-    let mic_device = if let Some(ref name) = mic_device_name {
-        Some(Arc::new(parse_audio_device(name).map_err(|e| {
-            fail_start(&app, format!("Invalid microphone device '{}': {}", name, e))
-        })?))
-    } else {
-        None
-    };
-
-    let system_device = if let Some(ref name) = system_device_name {
-        Some(Arc::new(parse_audio_device(name).map_err(|e| {
-            fail_start(&app, format!("Invalid system device '{}': {}", name, e))
-        })?))
-    } else {
-        None
-    };
+    let (mic_device, system_device) = resolve_devices(
+        mic_device_name.as_deref(),
+        system_device_name.as_deref(),
+        default_input_device,
+        default_output_device,
+    )
+    .map_err(|e| fail_start(&app, e))?;
 
     // Async-first approach for custom devices - no more blocking operations!
     info!("🚀 Starting async recording initialization with custom devices");
@@ -574,7 +511,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
 
     // Start recording with specified devices and auto_save setting
     let transcription_receiver = manager
-        .start_recording(mic_device, system_device, auto_save)
+        .start_recording(Some(Arc::new(mic_device)), system_device.map(Arc::new), auto_save)
         .await
         .map_err(|e| fail_start(&app, format!("Failed to start recording: {}", e)))?;
     let capture_timings = manager.start_timings();
@@ -1263,5 +1200,48 @@ pub async fn attempt_device_reconnect(
             error!("Manual reconnection error: {}", e);
             Err(e.to_string())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::DeviceType;
+    use super::*;
+    use anyhow::anyhow;
+
+    fn default_mic() -> Result<AudioDevice> {
+        Ok(AudioDevice::new("Built-in Mic".into(), DeviceType::Input))
+    }
+
+    fn default_speakers() -> Result<AudioDevice> {
+        Ok(AudioDevice::new("Speakers".into(), DeviceType::Output))
+    }
+
+    #[test]
+    fn default_next_to_a_specific_device_is_recorded_too() {
+        let (mic, system) =
+            resolve_devices(Some("Headset (input)"), None, default_mic, default_speakers).unwrap();
+        assert_eq!((mic.name.as_str(), system), ("Headset", default_speakers().ok()));
+
+        let (mic, system) =
+            resolve_devices(None, Some("Monitor (output)"), default_mic, default_speakers).unwrap();
+        assert_eq!((mic, system.unwrap().name.as_str()), (default_mic().unwrap(), "Monitor"));
+    }
+
+    #[test]
+    fn a_name_that_cannot_be_read_falls_back_to_the_default() {
+        let (mic, system) =
+            resolve_devices(Some("Headset"), Some(""), default_mic, default_speakers).unwrap();
+        assert_eq!((mic, system), (default_mic().unwrap(), default_speakers().ok()));
+    }
+
+    #[test]
+    fn only_a_missing_microphone_stops_the_recording() {
+        let (_, system) = resolve_devices(None, None, default_mic, || Err(anyhow!("none"))).unwrap();
+        assert_eq!(system, None);
+
+        // RecordingControls looks for "microphone" in the error to explain it.
+        let error = resolve_devices(None, None, || Err(anyhow!("none")), default_speakers).unwrap_err();
+        assert!(error.contains("microphone"), "{error}");
     }
 }
